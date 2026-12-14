@@ -175,6 +175,7 @@ button { font-family: inherit; color: inherit; }
   border: 0; border-radius: 12px; padding: 13px 0;
   background: none; color: var(--muted); font-size: 16px; font-weight: 600; cursor: pointer;
 }
+.segmented.two { grid-template-columns: repeat(2, 1fr); }
 .segmented button.on { background: var(--blue); color: #fff; box-shadow: 0 3px 12px rgba(59,130,246,.45); }
 
 .hist {

@@ -5,6 +5,7 @@ const ASSETS = [
   './index.html',
   './style.css',
   './app.js',
+  './i18n.js',
   './docdetect.js',
   './manifest.webmanifest',
   './icons/icon-192.png',
