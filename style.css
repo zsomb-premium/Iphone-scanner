@@ -260,6 +260,7 @@ button { font-family: inherit; color: inherit; }
 }
 .actions { display: flex; flex-direction: column; gap: 10px; padding: 8px 16px 16px; }
 .actions .small-text { margin: 0; }
+.actions .small-text.warn { color: #ffb454; font-weight: 600; }
 
 /* ---------- Kézi vágás ---------- */
 .crop-area { flex: 1; min-height: 0; padding: 30px; display: flex; align-items: center; justify-content: center; }

@@ -353,123 +353,6 @@ function isFull(q) {
   return q.every((p, i) => Math.abs(p.x - f[i].x) < 0.003 && Math.abs(p.y - f[i].y) < 0.003);
 }
 
-function quadArea(q) {
-  let s = 0;
-  for (let i = 0; i < 4; i++) {
-    const p = q[i], r = q[(i + 1) % 4];
-    s += p.x * r.y - r.x * p.y;
-  }
-  return Math.abs(s) / 2;
-}
-
-function boxBlur(src, w, h) {
-  const tmp = new Float32Array(w * h), out = new Float32Array(w * h);
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      const a = src[y * w + Math.max(0, x - 1)], b = src[y * w + x], c = src[y * w + Math.min(w - 1, x + 1)];
-      tmp[y * w + x] = (a + b + c) / 3;
-    }
-  }
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      const a = tmp[Math.max(0, y - 1) * w + x], b = tmp[y * w + x], c = tmp[Math.min(h - 1, y + 1) * w + x];
-      out[y * w + x] = (a + b + c) / 3;
-    }
-  }
-  return out;
-}
-
-function otsu(gray) {
-  const hist = new Float64Array(256);
-  for (let i = 0; i < gray.length; i++) hist[clamp(gray[i] | 0, 0, 255)]++;
-  const total = gray.length;
-  let sumAll = 0;
-  for (let i = 0; i < 256; i++) sumAll += i * hist[i];
-  let wB = 0, sumB = 0, best = 0, threshold = 128;
-  for (let t = 0; t < 256; t++) {
-    wB += hist[t];
-    if (!wB) continue;
-    const wF = total - wB;
-    if (!wF) break;
-    sumB += t * hist[t];
-    const mB = sumB / wB, mF = (sumAll - sumB) / wF;
-    const between = wB * wF * (mB - mF) * (mB - mF);
-    if (between > best) { best = between; threshold = t; }
-  }
-  return threshold;
-}
-
-/**
- * Megkeresi a lapot: kis méretre skáláz, küszöböl, a legnagyobb összefüggő
- * foltból a négy szélső sarkot veszi. Null, ha nem talál használhatót.
- */
-function detectQuad(src) {
-  const sc = Math.min(1, 320 / Math.max(src.width, src.height));
-  const w = Math.max(8, Math.round(src.width * sc));
-  const h = Math.max(8, Math.round(src.height * sc));
-  const c = document.createElement('canvas');
-  c.width = w; c.height = h;
-  const ctx = c.getContext('2d', { willReadFrequently: true });
-  ctx.drawImage(src, 0, 0, w, h);
-  const d = ctx.getImageData(0, 0, w, h).data;
-
-  let gray = new Float32Array(w * h);
-  for (let i = 0; i < w * h; i++) gray[i] = 0.299 * d[4 * i] + 0.587 * d[4 * i + 1] + 0.114 * d[4 * i + 2];
-  gray = boxBlur(boxBlur(gray, w, h), w, h);
-
-  const t = otsu(gray);
-  const mask = new Uint8Array(w * h);
-  for (let i = 0; i < w * h; i++) mask[i] = gray[i] > t ? 1 : 0;
-
-  // Az előtér az a rész, ami kevésbé borítja a kép szélét (a lap a kép közepén van).
-  let borderOn = 0, borderTotal = 0;
-  const countBorder = (x, y) => { borderTotal++; borderOn += mask[y * w + x]; };
-  for (let x = 0; x < w; x++) { countBorder(x, 0); countBorder(x, h - 1); }
-  for (let y = 1; y < h - 1; y++) { countBorder(0, y); countBorder(w - 1, y); }
-  const fg = borderOn / borderTotal > 0.5 ? 0 : 1;
-
-  // Legnagyobb összefüggő folt (4 szomszédos), közben a szélső pontok követése.
-  const visited = new Uint8Array(w * h);
-  const stack = new Int32Array(w * h);
-  let best = null;
-  for (let start = 0; start < w * h; start++) {
-    if (visited[start] || mask[start] !== fg) continue;
-    let sp = 0, area = 0;
-    let minS = Infinity, maxS = -Infinity, minD = Infinity, maxD = -Infinity;
-    let tl = null, br = null, tr = null, bl = null;
-    stack[sp++] = start; visited[start] = 1;
-    while (sp) {
-      const p = stack[--sp];
-      const x = p % w, y = (p - x) / w;
-      area++;
-      const s = x + y, dd = x - y;
-      if (s < minS) { minS = s; tl = [x, y]; }
-      if (s > maxS) { maxS = s; br = [x, y]; }
-      if (dd > maxD) { maxD = dd; tr = [x, y]; }
-      if (dd < minD) { minD = dd; bl = [x, y]; }
-      if (x > 0 && !visited[p - 1] && mask[p - 1] === fg) { visited[p - 1] = 1; stack[sp++] = p - 1; }
-      if (x < w - 1 && !visited[p + 1] && mask[p + 1] === fg) { visited[p + 1] = 1; stack[sp++] = p + 1; }
-      if (y > 0 && !visited[p - w] && mask[p - w] === fg) { visited[p - w] = 1; stack[sp++] = p - w; }
-      if (y < h - 1 && !visited[p + w] && mask[p + w] === fg) { visited[p + w] = 1; stack[sp++] = p + w; }
-    }
-    if (!best || area > best.area) best = { area, tl, tr, br, bl };
-  }
-  if (!best) return null;
-
-  const frac = best.area / (w * h);
-  if (frac < 0.1 || frac > 0.985) return null;
-
-  const quad = [
-    { x: best.tl[0] / w, y: best.tl[1] / h },
-    { x: (best.tr[0] + 1) / w, y: best.tr[1] / h },
-    { x: (best.br[0] + 1) / w, y: (best.br[1] + 1) / h },
-    { x: best.bl[0] / w, y: (best.bl[1] + 1) / h }
-  ];
-  const qa = quadArea(quad);
-  // A folt töltse ki a négyszöget, különben nem lap alakú.
-  if (qa < 0.1 || frac / qa < 0.6) return null;
-  return quad;
-}
 
 /* ------------------------------------------------------------------ */
 /* Perspektíva-korrekció és kivágás                                   */
@@ -749,16 +632,37 @@ async function shoot() {
   await processImage(frame);
 }
 
+/* Javaslat a kézi vágáshoz, ha a felismerés nem elég biztos */
+const SUGGEST_MIN = 0.5;   // ennél gyengébb találatot nem mutatunk javaslatként
+function hasSuggestion(det) { return !!(det && det.quad && det.confidence >= SUGGEST_MIN); }
+function suggestionFor(det) {
+  if (hasSuggestion(det)) return det.quad;
+  return [{ x: 0.06, y: 0.06 }, { x: 0.94, y: 0.06 }, { x: 0.94, y: 0.94 }, { x: 0.06, y: 0.94 }];
+}
+
 async function processImage(canvas) {
   setBusy(true);
   await nextFrame();
   try {
     original = scaledCopy(canvas, MAX_SRC);
-    let found = null;
-    if (settings.autoCrop) found = detectQuad(original);
-    quad = found || FULL();
-    cropped = warpQuad(original, quad);
-    showReview();
+    quad = FULL();
+    let det = null;
+    if (settings.autoCrop) {
+      try { det = window.DocDetect ? window.DocDetect.detect(original) : null; } catch (e) { console.error(e); }
+    }
+    if (det && det.level === 'high' && det.quad) {
+      // biztos a felismerés: automatikusan vágunk
+      quad = det.quad;
+      cropped = warpQuad(original, quad);
+      showReview();
+    } else if (settings.autoCrop) {
+      // bizonytalan: inkább a kézi igazítást mutatjuk, mint hogy rosszul vágjunk
+      cropped = scaledCopy(original, MAX_OUT);
+      openCrop(suggestionFor(det), hasSuggestion(det) ? 'uncertain' : 'notfound');
+    } else {
+      cropped = warpQuad(original, quad);
+      showReview();
+    }
   } catch (e) {
     console.error(e);
     toast('Hiba a feldolgozásnál, próbáld újra.');
@@ -871,9 +775,22 @@ function renderCrop() {
   });
 }
 
-function openCrop() {
+const CROP_HINTS = {
+  normal: 'Húzd a pontokat a lap sarkaihoz.',
+  uncertain: 'Nem biztos a felismerés – igazítsd a sarkokat, majd koppints a Kész gombra.',
+  notfound: 'Nem találtam egyértelműen lapot – húzd a pontokat a lap sarkaihoz.'
+};
+
+function setCropHint(kind) {
+  const el = $('#crop-hint');
+  el.textContent = CROP_HINTS[kind] || CROP_HINTS.normal;
+  el.classList.toggle('warn', kind === 'uncertain' || kind === 'notfound');
+}
+
+function openCrop(initial, hint) {
   if (!original) return;
-  editQuad = quad.map((p) => ({ x: p.x, y: p.y }));
+  editQuad = (initial || quad).map((p) => ({ x: p.x, y: p.y }));
+  setCropHint(hint);
   show('crop');
   const canvas = $('#crop-canvas');
   const s = Math.min(1, 1400 / Math.max(original.width, original.height));
@@ -1222,15 +1139,31 @@ function init() {
   $('#btn-retry').addEventListener('click', rescan);
   $('#btn-continue').addEventListener('click', keepAndContinue);
   $('#btn-finish').addEventListener('click', finish);
-  $('#btn-crop').addEventListener('click', openCrop);
+  $('#btn-crop').addEventListener('click', () => openCrop());
   $('#btn-discard').addEventListener('click', discardAll);
 
   // Vágás
-  $('#crop-cancel').addEventListener('click', () => show('review'));
+  $('#crop-cancel').addEventListener('click', showReview);
   $('#crop-done').addEventListener('click', applyCrop);
-  $('#crop-auto').addEventListener('click', () => {
-    const found = detectQuad(original);
-    if (found) { editQuad = found; renderCrop(); } else toast('Nem találtam lapot a képen.');
+  $('#crop-auto').addEventListener('click', async () => {
+    const btn = $('#crop-auto');
+    btn.disabled = true;
+    await nextFrame();
+    try {
+      const det = window.DocDetect ? window.DocDetect.detect(original) : null;
+      if (det && det.quad) {
+        editQuad = det.quad;
+        renderCrop();
+        setCropHint(det.level === 'high' ? 'normal' : 'uncertain');
+      } else {
+        toast('Nem találtam lapot a képen.');
+      }
+    } catch (e) {
+      console.error(e);
+      toast('Hiba a felismerésnél.');
+    } finally {
+      btn.disabled = false;
+    }
   });
   $('#crop-full').addEventListener('click', () => { editQuad = FULL(); renderCrop(); });
 
@@ -1265,7 +1198,7 @@ function init() {
 }
 
 // Tesztekhez
-window.Szk = { detectQuad, warpQuad, makePdf, FULL, makePage };
+window.Szk = { warpQuad, makePdf, FULL, makePage };
 
 init();
 })();
