@@ -26,4 +26,3 @@ Telepítés az iPhone-ra
 - **Megosztás**: a szokásos iOS megosztó-lap, ahol a telepített appok (Mail, Outlook, Messenger, Üzenetek, AirDrop…) jelennek meg.
 - A kamera-engedélyt az iOS webappoknál néha újra megkérdezheti induláskor.
 - Az előzmények (legutóbbi 10 dokumentum), a napi sorozat és a beállítások a telefonon tárolódnak. Ha törlöd az ikont vagy a Safari adatait, nullázódnak.
-- Az oldal címét bárki megnyithatja, aki ismeri, de nincs benne semmilyen adatod. Ha ez zavar, a repót a GitHubon utólag privátra is állíthatod, de az ingyenes Pages ahhoz fizetős.
