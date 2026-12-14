@@ -1,3 +1,6 @@
+Prémium Iphone alkalmazás
+https://zsomb-premium.github.io/Iphone-scanner/
+
 1. Nyisd meg a fenti címet az iPhone-on **Safariban** (más böngészőből nem lehet kezdőképernyőre tenni rendesen).
 2. Alul a **Megosztás** gomb (négyzet felfelé nyíllal) › **Hozzáadás a főképernyőhöz** › **Hozzáadás**.
 3. Innentől a főképernyőn lévő **Szkenner** ikonról indítsd, mint bármelyik appot.
