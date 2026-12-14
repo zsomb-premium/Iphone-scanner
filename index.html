@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="hu">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#0b1220">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Szkenner">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="icon" href="icons/icon-192.png">
+<title>Szkenner</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<!-- FŐOLDAL -->
+<section id="view-home" class="view">
+  <header class="topbar">
+    <h1>Szkenner</h1>
+    <button id="btn-settings" class="icon-btn" aria-label="Beállítások">⚙︎</button>
+  </header>
+  <main class="home">
+    <div id="streak" class="streak">
+      <div class="flame" aria-hidden="true">🔥</div>
+      <div>
+        <div id="streak-count" class="streak-num">1</div>
+        <div class="streak-label">napos sorozat</div>
+      </div>
+    </div>
+    <button id="btn-start" class="btn big primary">📄 Szkennelés indítása</button>
+    <p id="home-format" class="muted center"></p>
+  </main>
+</section>
+
+<!-- KAMERA -->
+<section id="view-scan" class="view" hidden>
+  <header class="topbar">
+    <button id="btn-scan-close" class="icon-btn" aria-label="Bezárás">✕</button>
+    <div id="scan-title" class="title">1. oldal</div>
+    <label for="file-input" class="icon-btn" title="Kép választása a telefonról">🖼</label>
+  </header>
+  <div class="camera-wrap">
+    <video id="video" playsinline muted autoplay></video>
+    <div id="cam-msg" class="overlay" hidden>
+      <p id="cam-msg-text"></p>
+      <button id="btn-cam-retry" class="btn small">Újra próbál</button>
+    </div>
+    <div id="busy" class="overlay" hidden><div class="spinner"></div><p>Feldolgozás…</p></div>
+  </div>
+  <footer class="shutter-bar">
+    <button id="btn-shutter" class="shutter" aria-label="Beolvasás"></button>
+  </footer>
+  <input id="file-input" class="sr-only" type="file" accept="image/*">
+</section>
+
+<!-- ELŐNÉZET: ÚJRA / FOLYTATÁS / BEFEJEZÉS -->
+<section id="view-review" class="view" hidden>
+  <header class="topbar">
+    <div id="review-title" class="title left">1. oldal</div>
+    <button id="btn-crop" class="btn small">✂︎ Vágás javítása</button>
+  </header>
+  <div class="preview"><canvas id="review-canvas"></canvas></div>
+  <footer class="actions">
+    <button id="btn-retry" class="btn orange wide">↺ Újra</button>
+    <p id="shake-hint" class="muted center small-text"></p>
+    <div class="row">
+      <button id="btn-continue" class="btn blue">＋ Folytatás</button>
+      <button id="btn-finish" class="btn green">✓ Befejezés</button>
+    </div>
+  </footer>
+</section>
+
+<!-- KÉZI VÁGÁS -->
+<section id="view-crop" class="view" hidden>
+  <header class="topbar">
+    <button id="crop-cancel" class="link">Mégse</button>
+    <div class="title">Vágás javítása</div>
+    <button id="crop-done" class="link bold">Kész</button>
+  </header>
+  <div id="crop-area" class="crop-area">
+    <div id="crop-stage" class="crop-stage">
+      <canvas id="crop-canvas"></canvas>
+      <svg id="crop-svg" viewBox="0 0 1 1" preserveAspectRatio="none">
+        <polygon id="crop-poly" points=""></polygon>
+      </svg>
+      <div class="handle" data-i="0"></div>
+      <div class="handle" data-i="1"></div>
+      <div class="handle" data-i="2"></div>
+      <div class="handle" data-i="3"></div>
+    </div>
+  </div>
+  <footer class="actions">
+    <div class="row">
+      <button id="crop-auto" class="btn">✨ Automatikus</button>
+      <button id="crop-full" class="btn">⤢ Teljes kép</button>
+    </div>
+  </footer>
+</section>
+
+<!-- BEFEJEZÉS: MENTÉS / MEGOSZTÁS -->
+<section id="view-finish" class="view" hidden>
+  <header class="topbar">
+    <button id="finish-back" class="link">‹ Vissza</button>
+  </header>
+  <main class="finish">
+    <h2>Kész!</h2>
+    <p id="finish-sub" class="muted"></p>
+    <div id="thumbs" class="thumbs"></div>
+    <p id="finish-status" class="muted center small-text"></p>
+  </main>
+  <footer class="actions">
+    <button id="btn-save" class="btn blue wide" disabled>⬇ Mentés a telefonra</button>
+    <button id="btn-share" class="btn green wide" disabled>⬆ Megosztás</button>
+  </footer>
+</section>
+
+<!-- BEÁLLÍTÁSOK -->
+<section id="view-settings" class="view" hidden>
+  <header class="topbar">
+    <h1>Beállítások</h1>
+    <button id="settings-done" class="link bold">Kész</button>
+  </header>
+  <main class="settings">
+    <h3>Mentés formátuma</h3>
+    <div class="card" id="format-list">
+      <label class="opt"><input type="radio" name="format" value="pdf"><span>PDF</span><em>minden oldal egy fájlban</em></label>
+      <label class="opt"><input type="radio" name="format" value="jpg"><span>JPG</span><em>oldalanként egy kép</em></label>
+      <label class="opt"><input type="radio" name="format" value="png"><span>PNG</span><em>oldalanként egy kép, veszteségmentes</em></label>
+    </div>
+
+    <h3>Funkciók</h3>
+    <div class="card">
+      <label class="opt"><span>Rázás = Újra gomb</span><input type="checkbox" id="set-shake" class="switch"></label>
+      <label class="opt"><span>Automatikus körbevágás</span><input type="checkbox" id="set-autocrop" class="switch"></label>
+      <label class="opt"><span>Napi sorozat 🔥</span><input type="checkbox" id="set-streak" class="switch"></label>
+    </div>
+    <p id="shake-status" class="muted small-text"></p>
+    <p class="muted small-text">A kézi vágásjavítás kikapcsolt automatikus vágásnál is elérhető a beolvasás után.</p>
+  </main>
+</section>
+
+<div id="toast" class="toast" hidden></div>
+
+<script src="app.js"></script>
+</body>
+</html>
