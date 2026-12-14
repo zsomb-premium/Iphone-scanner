@@ -5,9 +5,47 @@ const $ = (s) => document.querySelector(s);
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const nextFrame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
 
-const MAX_SRC = 3000;   // a kamerakép legnagyobb oldala feldolgozás előtt
-const MAX_OUT = 2600;   // a körbevágott oldal legnagyobb oldala
+const MAX_SRC = 3000;      // a kamerakép legnagyobb oldala feldolgozás előtt
+const MAX_OUT = 2600;      // a körbevágott oldal legnagyobb oldala
+const MAX_HISTORY = 10;    // ennyi korábbi dokumentumot őrzünk meg
 const FORMAT_NAMES = { pdf: 'PDF', jpg: 'JPG', png: 'PNG' };
+
+/* ------------------------------------------------------------------ */
+/* Ikonok                                                             */
+/* ------------------------------------------------------------------ */
+const ICONS = {
+  'chevron-left': '<polyline points="15 18 9 12 15 6"/>',
+  'chevron-right': '<polyline points="9 18 15 12 9 6"/>',
+  check: '<polyline points="20 6 9 17 4 12"/>',
+  plus: '<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>',
+  rotate: '<polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/>',
+  trash: '<polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/>',
+  share: '<path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/>',
+  download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>',
+  crop: '<path d="M6.13 1L6 16a2 2 0 0 0 2 2h15"/><path d="M1 6.13L16 6a2 2 0 0 1 2 2v15"/>',
+  image: '<rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/>',
+  zap: '<polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>',
+  maximize: '<path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/>',
+  scan: '<path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><line x1="7" y1="12" x2="17" y2="12"/>',
+  file: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/>',
+  'camera-off': '<line x1="1" y1="1" x2="23" y2="23"/><path d="M21 21H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h3m3-3h6l2 3h4a2 2 0 0 1 2 2v9.34m-7.72-2.06a4 4 0 1 1-5.56-5.56"/>',
+  settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/>',
+  flame: '<path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/>'
+};
+
+function iconSvg(name) {
+  const body = ICONS[name] || '';
+  if (name === 'flame') {
+    return `<svg viewBox="0 0 24 24" fill="url(#flameGrad)" stroke="url(#flameGrad)" stroke-width="1" stroke-linejoin="round">${body}</svg>`;
+  }
+  return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
+}
+
+function hydrateIcons(root = document) {
+  root.querySelectorAll('i[data-icon]').forEach((el) => {
+    if (!el.firstChild) el.innerHTML = iconSvg(el.dataset.icon);
+  });
+}
 
 /* ------------------------------------------------------------------ */
 /* Tárolás és beállítások                                             */
@@ -26,7 +64,7 @@ const store = {
 
 // Minden funkció alapból be van kapcsolva, a formátum PDF.
 const settings = Object.assign(
-  { format: 'pdf', shake: true, autoCrop: true, streak: true },
+  { format: 'pdf', shake: true, autoCrop: true, streak: true, history: true },
   store.get('szk.settings', {})
 );
 const saveSettings = () => store.set('szk.settings', settings);
@@ -35,6 +73,7 @@ const saveSettings = () => store.set('szk.settings', settings);
 /* Napi sorozat                                                       */
 /* ------------------------------------------------------------------ */
 let streakIncreased = false;
+const WEEKDAYS = ['V', 'H', 'K', 'Sz', 'Cs', 'P', 'Sz'];
 
 function dayNumber(date = new Date()) {
   // A helyi naptári nap sorszáma (nyári időszámítástól független).
@@ -43,7 +82,14 @@ function dayNumber(date = new Date()) {
 
 function registerOpen() {
   const today = dayNumber();
-  const st = store.get('szk.streak', { count: 0, last: null });
+  const st = store.get('szk.streak', { count: 0, last: null, best: 0 });
+  let days = store.get('szk.days', null);
+  if (!Array.isArray(days)) {
+    // Régebbi verzióból átvétel: az összefüggő sorozat napjai mind megnyitott napok voltak.
+    days = [];
+    if (st.last !== null) for (let d = st.last - st.count + 1; d <= st.last; d++) days.push(d);
+  }
+
   if (st.last === null) {
     st.count = 1; st.last = today; streakIncreased = true;
   } else {
@@ -52,21 +98,157 @@ function registerOpen() {
     else if (diff > 1) { st.count = 1; st.last = today; streakIncreased = true; }
     // diff === 0: ma már megnyitottad; diff < 0: az óra átállítva, nem bántjuk
   }
+  st.best = Math.max(st.best || 0, st.count);
+  if (!days.includes(today)) days.push(today);
   store.set('szk.streak', st);
-  return st.count;
+  store.set('szk.days', days.slice(-400));
 }
 
 function renderStreak() {
-  const count = store.get('szk.streak', { count: 1 }).count;
-  $('#streak-count').textContent = count;
-  $('#streak').hidden = !settings.streak;
+  const st = store.get('szk.streak', { count: 1, best: 1 });
+  const days = new Set(store.get('szk.days', []));
+  $('#streak-card').hidden = !settings.streak;
+  $('#stat-best-wrap').hidden = !settings.streak;
+  $('#streak-count').textContent = st.count;
+  $('#streak-sub').textContent = st.count <= 1
+    ? 'Nyisd meg holnap is, hogy nőjön a sorozatod!'
+    : 'Szép munka! Holnap is nyisd meg, hogy ne szakadjon meg.';
+  $('#stat-best').textContent = st.best || st.count;
+
+  const today = dayNumber();
+  let html = '';
+  for (let i = 6; i >= 0; i--) {
+    const d = today - i;
+    const on = days.has(d);
+    const wd = new Date(d * 86400000).getUTCDay();
+    html += `<div class="day${on ? ' on' : ''}${i === 0 ? ' today' : ''}"><span>${WEEKDAYS[wd]}</span><b>${on ? `<i class="ic">${iconSvg('check')}</i>` : ''}</b></div>`;
+  }
+  $('#week').innerHTML = html;
+
   const flame = document.querySelector('.flame');
   flame.classList.remove('pop');
   if (streakIncreased) { void flame.offsetWidth; flame.classList.add('pop'); streakIncreased = false; }
 }
 
 /* ------------------------------------------------------------------ */
-/* Nézetek                                                            */
+/* Statisztika és előzmények (IndexedDB)                              */
+/* ------------------------------------------------------------------ */
+const getStats = () => Object.assign({ docs: 0, pages: 0 }, store.get('szk.stats', {}));
+
+let dbPromise = null;
+function openDb() {
+  if (!dbPromise) {
+    dbPromise = new Promise((resolve, reject) => {
+      if (!window.indexedDB) { reject(new Error('Nincs IndexedDB')); return; }
+      const req = indexedDB.open('szkenner', 1);
+      req.onupgradeneeded = () => {
+        req.result.createObjectStore('meta', { keyPath: 'id' });
+        req.result.createObjectStore('files', { keyPath: 'id' });
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  }
+  return dbPromise;
+}
+const idbReq = (req) => new Promise((res, rej) => { req.onsuccess = () => res(req.result); req.onerror = () => rej(req.error); });
+const txDone = (tx) => new Promise((res, rej) => {
+  tx.oncomplete = () => res();
+  tx.onerror = () => rej(tx.error);
+  tx.onabort = () => rej(tx.error);
+});
+
+const history = {
+  async list() {
+    const db = await openDb();
+    const all = await idbReq(db.transaction('meta').objectStore('meta').getAll());
+    return all.sort((a, b) => b.created - a.created);
+  },
+  async add(meta, files) {
+    const db = await openDb();
+    const tx = db.transaction(['meta', 'files'], 'readwrite');
+    tx.objectStore('meta').put(meta);
+    tx.objectStore('files').put({ id: meta.id, files });
+    await txDone(tx);
+    const list = await this.list();
+    for (const old of list.slice(MAX_HISTORY)) await this.remove(old.id);
+  },
+  async files(id) {
+    const db = await openDb();
+    const rec = await idbReq(db.transaction('files').objectStore('files').get(id));
+    return rec ? rec.files : null;
+  },
+  async remove(id) {
+    const db = await openDb();
+    const tx = db.transaction(['meta', 'files'], 'readwrite');
+    tx.objectStore('meta').delete(id);
+    tx.objectStore('files').delete(id);
+    await txDone(tx);
+  },
+  async clear() {
+    const db = await openDb();
+    const tx = db.transaction(['meta', 'files'], 'readwrite');
+    tx.objectStore('meta').clear();
+    tx.objectStore('files').clear();
+    await txDone(tx);
+  }
+};
+
+// Sikeres mentés / megosztás után: statisztika és (ha be van kapcsolva) előzmény.
+async function recordDocument(files, pageList, format) {
+  const stats = getStats();
+  stats.docs += 1;
+  stats.pages += pageList.length;
+  store.set('szk.stats', stats);
+  if (!settings.history) return;
+  try {
+    await history.add(
+      {
+        id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+        created: Date.now(),
+        pages: pageList.length,
+        format,
+        thumb: pageList[0].thumb,
+        thumbs: pageList.slice(0, 10).map((p) => p.thumb)
+      },
+      files.map((f) => ({ name: f.name, type: f.type, blob: f }))
+    );
+  } catch (e) { console.warn('Az előzmény mentése nem sikerült', e); }
+}
+
+function formatDate(ts) {
+  try {
+    return new Date(ts).toLocaleString('hu-HU', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  } catch (e) { return new Date(ts).toLocaleString(); }
+}
+
+function formatSize(bytes) {
+  if (bytes < 1024 * 1024) return Math.max(1, Math.round(bytes / 1024)) + ' KB';
+  return (bytes / 1024 / 1024).toFixed(1).replace('.', ',') + ' MB';
+}
+
+async function renderHistory() {
+  const list = $('#history');
+  let items = [];
+  try { items = settings.history ? await history.list() : []; } catch (e) { items = []; }
+  list.innerHTML = '';
+  $('#history-empty').hidden = items.length > 0;
+  items.forEach((m) => {
+    const b = document.createElement('button');
+    b.className = 'hist';
+    b.innerHTML =
+      `<img src="${m.thumb}" alt="">` +
+      `<div class="hist-text"><div class="hist-title">${formatDate(m.created)}</div>` +
+      `<div class="hist-sub">${m.pages} oldal · ${FORMAT_NAMES[m.format] || m.format.toUpperCase()}</div></div>` +
+      `<i class="ic" data-icon="chevron-right"></i>`;
+    b.addEventListener('click', () => openDoc(m.id));
+    list.append(b);
+  });
+  hydrateIcons(list);
+}
+
+/* ------------------------------------------------------------------ */
+/* Nézetek, üzenetek, megerősítő ablak                                */
 /* ------------------------------------------------------------------ */
 let current = 'home';
 function show(name) {
@@ -81,6 +263,28 @@ function toast(text, ms = 3500) {
   el.hidden = false;
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { el.hidden = true; }, ms);
+}
+
+function ask({ title, text, ok = 'OK', danger = false }) {
+  return new Promise((resolve) => {
+    const dlg = $('#dialog');
+    $('#dlg-title').textContent = title;
+    $('#dlg-text').textContent = text || '';
+    const okBtn = $('#dlg-ok');
+    okBtn.textContent = ok;
+    okBtn.className = 'btn wide' + (danger ? ' danger' : ' primary');
+    dlg.hidden = false;
+    const finish = (value) => {
+      dlg.hidden = true;
+      okBtn.onclick = null;
+      $('#dlg-cancel').onclick = null;
+      dlg.onclick = null;
+      resolve(value);
+    };
+    okBtn.onclick = () => finish(true);
+    $('#dlg-cancel').onclick = () => finish(false);
+    dlg.onclick = (e) => { if (e.target === dlg) finish(false); };
+  });
 }
 
 /* ------------------------------------------------------------------ */
@@ -99,7 +303,7 @@ async function startCamera() {
     return true;
   }
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-    showCamMessage('Ez a böngésző nem tudja használni a kamerát. A 🖼 gombbal képet választhatsz.');
+    showCamMessage('Ez a böngésző nem tudja használni a kamerát. A galéria gombbal képet választhatsz.');
     return false;
   }
   try {
@@ -112,7 +316,7 @@ async function startCamera() {
     return true;
   } catch (e) {
     stream = null;
-    showCamMessage('A kamera nem érhető el. Engedélyezd a Beállítások › Safari › Kamera alatt, vagy használd a 🖼 gombot képválasztáshoz.');
+    showCamMessage('A kamera nem érhető el. Engedélyezd a Beállítások › Safari › Kamera alatt, vagy válassz képet a galéria gombbal.');
     return false;
   }
 }
@@ -436,19 +640,51 @@ function stamp() {
   return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}_${pad2(d.getHours())}-${pad2(d.getMinutes())}`;
 }
 
-async function makeFiles(pages, format) {
+async function makeFiles(pageList, format) {
   const base = 'Szkenner_' + stamp();
   if (format === 'pdf') {
-    const blob = await makePdf(pages);
+    const blob = await makePdf(pageList);
     return [new File([blob], base + '.pdf', { type: 'application/pdf' })];
   }
   const files = [];
-  for (let i = 0; i < pages.length; i++) {
-    const blob = await pageBlob(pages[i], format);
-    const name = base + (pages.length > 1 ? `_${i + 1}` : '') + '.' + format;
+  for (let i = 0; i < pageList.length; i++) {
+    const blob = await pageBlob(pageList[i], format);
+    const name = base + (pageList.length > 1 ? `_${i + 1}` : '') + '.' + format;
     files.push(new File([blob], name, { type: blob.type }));
   }
   return files;
+}
+
+/* ------------------------------------------------------------------ */
+/* Közös: letöltés és megosztás                                       */
+/* ------------------------------------------------------------------ */
+function download(files) {
+  files.forEach((file, i) => {
+    setTimeout(() => {
+      const url = URL.createObjectURL(file);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = file.name;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    }, i * 500);
+  });
+}
+
+// A megosztást közvetlenül az érintés kezelőjéből kell hívni (a fájlok már készen állnak).
+function shareFiles(files, onShared) {
+  const data = { files, title: 'Szkennelés' };
+  if (navigator.share && navigator.canShare && navigator.canShare(data)) {
+    navigator.share(data)
+      .then(() => onShared && onShared())
+      .catch((e) => { if (e && e.name !== 'AbortError') toast('A megosztás nem sikerült.'); });
+  } else {
+    toast('Ez a böngésző nem támogatja a megosztást, ezért letöltöm a fájlt.');
+    download(files);
+    if (onShared) onShared();
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -464,6 +700,12 @@ function updateTitles() {
   const t = `${pages.length + 1}. oldal`;
   $('#scan-title').textContent = t;
   $('#review-title').textContent = t;
+  const thumb = $('#last-thumb');
+  thumb.hidden = pages.length === 0;
+  if (pages.length) {
+    thumb.querySelector('img').src = pages[pages.length - 1].thumb;
+    $('#last-badge').textContent = pages.length;
+  }
 }
 
 async function enterScan() {
@@ -472,9 +714,23 @@ async function enterScan() {
   await startCamera();
 }
 
-function startScan() {
+function resetSession() {
+  filesToken++;
+  readyFiles = null;
   pages = []; original = null; cropped = null;
   quad = FULL();
+  busy = false;
+}
+
+function goHome() {
+  stopCamera();
+  resetSession();
+  renderHome();
+  show('home');
+}
+
+function startScan() {
+  resetSession();
   enterScan();
 }
 
@@ -565,11 +821,30 @@ async function finish() {
   openFinish();
 }
 
-function closeScan() {
-  if (pages.length && !confirm('Elveted a beolvasott oldalakat?')) return;
-  stopCamera();
-  pages = []; original = null; cropped = null;
-  show('home');
+// Elvetés: minden beolvasott oldal eldobása, vissza a főoldalra.
+async function discardAll() {
+  const count = pages.length + (cropped ? 1 : 0);
+  const ok = await ask({
+    title: 'Elveted a beolvasást?',
+    text: count > 1 ? `A ${count} beolvasott oldal elvész.` : 'A beolvasott oldal elvész.',
+    ok: 'Elvetés',
+    danger: true
+  });
+  if (ok) goHome();
+}
+
+// Vissza a kamerából a főoldalra.
+async function leaveScan() {
+  if (pages.length) {
+    const ok = await ask({
+      title: 'Kilépsz a szkennelésből?',
+      text: `A ${pages.length} beolvasott oldal elvész.`,
+      ok: 'Kilépés',
+      danger: true
+    });
+    if (!ok) return;
+  }
+  goHome();
 }
 
 /* ------------------------------------------------------------------ */
@@ -632,7 +907,6 @@ function setupCropHandles() {
 async function applyCrop() {
   quad = editQuad.map((p) => ({ x: p.x, y: p.y }));
   show('review');
-  setBusy(false);
   await nextFrame();
   cropped = warpQuad(original, quad);
   showReview();
@@ -644,22 +918,27 @@ async function applyCrop() {
 let readyFiles = null;
 let filesToken = 0;
 
-function openFinish() {
-  show('finish');
-  $('#finish-sub').textContent = `${pages.length} oldal · ${FORMAT_NAMES[settings.format]}`;
-  const thumbs = $('#thumbs');
-  thumbs.innerHTML = '';
-  pages.forEach((p, i) => {
+function fillThumbs(container, thumbs) {
+  container.innerHTML = '';
+  thumbs.forEach((src, i) => {
     const wrap = document.createElement('div');
     wrap.className = 't';
     const img = document.createElement('img');
-    img.src = p.thumb;
+    img.src = src;
     const n = document.createElement('span');
     n.className = 'n';
     n.textContent = i + 1;
     wrap.append(img, n);
-    thumbs.append(wrap);
+    container.append(wrap);
   });
+}
+
+function openFinish() {
+  show('finish');
+  const format = settings.format;
+  const sub = `${pages.length} oldal · ${FORMAT_NAMES[format]}`;
+  $('#finish-sub').textContent = sub;
+  fillThumbs($('#thumbs'), pages.map((p) => p.thumb));
 
   // A fájlt előre elkészítjük, hogy a Megosztás gomb azonnal, kattintásra működjön
   // (a böngésző csak közvetlen érintésre enged megosztani).
@@ -668,9 +947,12 @@ function openFinish() {
   $('#btn-share').disabled = true;
   $('#finish-status').textContent = 'Fájl készítése…';
   const token = ++filesToken;
-  makeFiles(pages, settings.format).then((files) => {
+  const snapshot = pages.slice();
+  makeFiles(snapshot, format).then((files) => {
     if (token !== filesToken) return;
     readyFiles = files;
+    const size = files.reduce((n, f) => n + f.size, 0);
+    $('#finish-sub').textContent = `${sub} · ${formatSize(size)}`;
     $('#btn-save').disabled = false;
     $('#btn-share').disabled = false;
     $('#finish-status').textContent = files.length > 1 ? `${files.length} kép készen áll` : 'A fájl készen áll';
@@ -686,28 +968,17 @@ function backFromFinish() {
   if (pages.length) pages.pop();
   show('review');
   startCamera();   // hogy az Újra / Folytatás azonnal működjön
+  updateTitles();
 }
 
-function leaveAfterDone() {
-  filesToken++;
-  readyFiles = null;
-  pages = []; original = null; cropped = null;
-  show('home');
-}
-
-function download(files) {
-  files.forEach((file, i) => {
-    setTimeout(() => {
-      const url = URL.createObjectURL(file);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = file.name;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 60000);
-    }, i * 500);
-  });
+function completeFinish() {
+  const files = readyFiles;
+  const list = pages.slice();
+  const format = settings.format;
+  const saved = recordDocument(files, list, format);
+  goHome();
+  // Az előzmény mentése után frissítjük a főoldalt, hogy az új elem is megjelenjen.
+  saved.then(() => { if (current === 'home') renderHome(); });
 }
 
 function saveToPhone() {
@@ -716,20 +987,69 @@ function saveToPhone() {
   toast(settings.format === 'pdf'
     ? 'Mentve a Letöltések közé (Fájlok app).'
     : 'Mentve a Letöltések közé. Ha nem látod, használd a Megosztás gombot.', 5000);
-  setTimeout(leaveAfterDone, 1800);
+  completeFinish();
 }
 
-function shareFiles() {
+function shareFinished() {
   if (!readyFiles) return;
-  const data = { files: readyFiles, title: 'Szkennelés' };
-  if (navigator.share && navigator.canShare && navigator.canShare(data)) {
-    navigator.share(data)
-      .then(leaveAfterDone)
-      .catch((e) => { if (e && e.name !== 'AbortError') toast('A megosztás nem sikerült.'); });
-  } else {
-    toast('Ez a böngésző nem támogatja a megosztást, ezért letöltöm a fájlt.');
-    download(readyFiles);
+  shareFiles(readyFiles, completeFinish);
+}
+
+/* ------------------------------------------------------------------ */
+/* Korábbi dokumentum megnyitása                                      */
+/* ------------------------------------------------------------------ */
+let docMeta = null;
+let docFiles = null;
+let docToken = 0;
+
+async function openDoc(id) {
+  let meta = null;
+  try { meta = (await history.list()).find((m) => m.id === id); } catch (e) { /* alább kezeljük */ }
+  if (!meta) { toast('Ez a dokumentum már nem érhető el.'); renderHistory(); return; }
+
+  docMeta = meta;
+  docFiles = null;
+  const token = ++docToken;
+  show('doc');
+  $('#doc-title').textContent = formatDate(meta.created);
+  $('#doc-sub').textContent = `${meta.pages} oldal · ${FORMAT_NAMES[meta.format] || meta.format.toUpperCase()}`;
+  fillThumbs($('#doc-thumbs'), meta.thumbs || [meta.thumb]);
+  $('#doc-save').disabled = true;
+  $('#doc-share').disabled = true;
+
+  try {
+    const recs = await history.files(id);
+    if (token !== docToken) return;
+    if (!recs) throw new Error('hiányzó fájl');
+    docFiles = recs.map((r) => new File([r.blob], r.name, { type: r.type }));
+    const size = docFiles.reduce((n, f) => n + f.size, 0);
+    $('#doc-sub').textContent += ` · ${formatSize(size)}`;
+    $('#doc-save').disabled = false;
+    $('#doc-share').disabled = false;
+  } catch (e) {
+    if (token === docToken) toast('A fájlok nem tölthetők be.');
   }
+}
+
+async function deleteDoc() {
+  if (!docMeta) return;
+  const ok = await ask({
+    title: 'Törlöd ezt a szkennelést?',
+    text: 'Csak az alkalmazásból törlődik, a már mentett fájlokat nem érinti.',
+    ok: 'Törlés',
+    danger: true
+  });
+  if (!ok) return;
+  try { await history.remove(docMeta.id); } catch (e) { /* nem baj */ }
+  docMeta = null; docFiles = null; docToken++;
+  renderHome();
+  show('home');
+}
+
+function leaveDoc() {
+  docToken++;
+  renderHome();
+  show('home');
 }
 
 /* ------------------------------------------------------------------ */
@@ -787,24 +1107,55 @@ function shakeMessage() {
 function updateShakeHint() { $('#shake-hint').textContent = shakeMessage(); }
 
 /* ------------------------------------------------------------------ */
-/* Beállítások                                                        */
+/* Főoldal és beállítások                                             */
 /* ------------------------------------------------------------------ */
-function renderSettings() {
+function renderFormat() {
+  document.querySelectorAll('#home-format button').forEach((b) => {
+    const on = b.dataset.format === settings.format;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-checked', on ? 'true' : 'false');
+  });
   document.querySelectorAll('input[name=format]').forEach((r) => { r.checked = r.value === settings.format; });
-  $('#set-shake').checked = settings.shake;
-  $('#set-autocrop').checked = settings.autoCrop;
-  $('#set-streak').checked = settings.streak;
-  $('#shake-status').textContent = settings.shake && (motionState === 'denied' || motionState === 'unsupported') ? shakeMessage() : '';
 }
 
 function renderHome() {
-  $('#home-format').textContent = `Mentés formátuma: ${FORMAT_NAMES[settings.format]}`;
+  const stats = getStats();
+  $('#stat-docs').textContent = stats.docs;
+  $('#stat-pages').textContent = stats.pages;
+  renderFormat();
   renderStreak();
+  renderHistory();
+}
+
+function renderSettings() {
+  renderFormat();
+  $('#set-shake').checked = settings.shake;
+  $('#set-autocrop').checked = settings.autoCrop;
+  $('#set-streak').checked = settings.streak;
+  $('#set-history').checked = settings.history;
+  $('#shake-status').textContent = settings.shake && (motionState === 'denied' || motionState === 'unsupported') ? shakeMessage() : '';
+}
+
+function setFormat(value) {
+  settings.format = value;
+  saveSettings();
+  renderFormat();
+}
+
+function setupHome() {
+  document.querySelectorAll('#home-format button').forEach((b) => {
+    b.addEventListener('click', () => setFormat(b.dataset.format));
+  });
+  $('#btn-settings').addEventListener('click', () => { renderSettings(); show('settings'); });
+  $('#btn-start').addEventListener('click', async () => {
+    if (settings.shake) await enableShake();   // engedélykérés közvetlen érintéssel
+    startScan();
+  });
 }
 
 function setupSettings() {
   document.querySelectorAll('input[name=format]').forEach((r) => {
-    r.addEventListener('change', () => { if (r.checked) { settings.format = r.value; saveSettings(); } });
+    r.addEventListener('change', () => { if (r.checked) setFormat(r.value); });
   });
   $('#set-shake').addEventListener('change', async (e) => {
     settings.shake = e.target.checked;
@@ -814,8 +1165,19 @@ function setupSettings() {
   });
   $('#set-autocrop').addEventListener('change', (e) => { settings.autoCrop = e.target.checked; saveSettings(); });
   $('#set-streak').addEventListener('change', (e) => { settings.streak = e.target.checked; saveSettings(); });
-  $('#btn-settings').addEventListener('click', () => { renderSettings(); show('settings'); });
-  $('#settings-done').addEventListener('click', () => { renderHome(); show('home'); });
+  $('#set-history').addEventListener('change', (e) => { settings.history = e.target.checked; saveSettings(); });
+  $('#btn-clear-history').addEventListener('click', async () => {
+    const ok = await ask({
+      title: 'Törlöd az előzményeket?',
+      text: 'A legutóbbi szkennelések listája törlődik. A már mentett fájlok megmaradnak.',
+      ok: 'Törlés',
+      danger: true
+    });
+    if (!ok) return;
+    try { await history.clear(); } catch (e) { /* nem baj */ }
+    toast('Az előzmények törölve.');
+  });
+  $('#settings-back').addEventListener('click', () => { renderHome(); show('home'); });
 }
 
 /* ------------------------------------------------------------------ */
@@ -839,16 +1201,15 @@ async function loadFile(file) {
 /* Indítás                                                            */
 /* ------------------------------------------------------------------ */
 function init() {
+  hydrateIcons();
   registerOpen();
-  renderHome();
+  setupHome();
   setupSettings();
   setupCropHandles();
+  renderHome();
 
-  $('#btn-start').addEventListener('click', async () => {
-    if (settings.shake) await enableShake();   // engedélykérés közvetlen érintéssel
-    startScan();
-  });
-  $('#btn-scan-close').addEventListener('click', closeScan);
+  // Kamera
+  $('#btn-scan-back').addEventListener('click', leaveScan);
   $('#btn-shutter').addEventListener('click', shoot);
   $('#btn-cam-retry').addEventListener('click', startCamera);
   $('#file-input').addEventListener('change', (e) => {
@@ -857,11 +1218,14 @@ function init() {
     if (f) loadFile(f);
   });
 
+  // Előnézet
   $('#btn-retry').addEventListener('click', rescan);
   $('#btn-continue').addEventListener('click', keepAndContinue);
   $('#btn-finish').addEventListener('click', finish);
   $('#btn-crop').addEventListener('click', openCrop);
+  $('#btn-discard').addEventListener('click', discardAll);
 
+  // Vágás
   $('#crop-cancel').addEventListener('click', () => show('review'));
   $('#crop-done').addEventListener('click', applyCrop);
   $('#crop-auto').addEventListener('click', () => {
@@ -870,16 +1234,28 @@ function init() {
   });
   $('#crop-full').addEventListener('click', () => { editQuad = FULL(); renderCrop(); });
 
+  // Befejezés
   $('#finish-back').addEventListener('click', backFromFinish);
+  $('#finish-discard').addEventListener('click', discardAll);
   $('#btn-save').addEventListener('click', saveToPhone);
-  $('#btn-share').addEventListener('click', shareFiles);
+  $('#btn-share').addEventListener('click', shareFinished);
+
+  // Korábbi dokumentum
+  $('#doc-back').addEventListener('click', leaveDoc);
+  $('#doc-delete').addEventListener('click', deleteDoc);
+  $('#doc-save').addEventListener('click', () => {
+    if (!docFiles) return;
+    download(docFiles);
+    toast('Mentve a Letöltések közé.', 4000);
+  });
+  $('#doc-share').addEventListener('click', () => { if (docFiles) shareFiles(docFiles); });
 
   window.addEventListener('resize', () => { if (current === 'crop') { layoutCropStage(); renderCrop(); } });
 
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState !== 'visible') return;
     registerOpen();
-    renderStreak();
+    if (current === 'home') renderHome();
     if (current === 'scan') startCamera();
   });
 
