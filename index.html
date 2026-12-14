@@ -208,10 +208,35 @@
     <h3 class="sec-title">Funkciók</h3>
     <div class="card list">
       <label class="opt"><span class="opt-main"><b>Rázás = Újra gomb</b><em>a telefon megrázása újra beolvassa az oldalt</em></span><input type="checkbox" id="set-shake" class="switch"></label>
-      <label class="opt"><span class="opt-main"><b>Automatikus körbevágás</b><em>a lap szélét magától megkeresi</em></span><input type="checkbox" id="set-autocrop" class="switch"></label>
+      <label class="opt"><span class="opt-main"><b>Automatikus körbevágás</b><em>csak akkor vág, ha biztos benne, különben kézi igazítás</em></span><input type="checkbox" id="set-autocrop" class="switch"></label>
       <label class="opt"><span class="opt-main"><b>Napi sorozat</b><em>tűz ikon és heti nézet a főoldalon</em></span><input type="checkbox" id="set-streak" class="switch"></label>
       <label class="opt"><span class="opt-main"><b>Előzmények megőrzése</b><em>a legutóbbi 10 dokumentum a telefonon marad</em></span><input type="checkbox" id="set-history" class="switch"></label>
     </div>
+    <details class="card info" id="autocrop-info" open>
+      <summary><i class="ic" data-icon="zap"></i><span>Mikor vág automatikusan?</span></summary>
+      <div class="info-body">
+        <p>Az app <b>csak akkor vág magától</b>, ha biztosan megtalálta a lap széleit: két, egymástól független módszernek is ugyanazt a keretet kell kiadnia. Minden más esetben megnyitja a <b>kézi igazítást</b> egy javasolt kerettel, te csak a sarkokat húzod a helyükre.</p>
+        <h4 class="ok">Jól felismeri</h4>
+        <ul>
+          <li>világos, fehér lap <b>sötétebb vagy színes, egyszínű</b> alapon (sötét asztal, fa, kék, szőnyeg)</li>
+          <li>kissé vagy akár erősen <b>elfordított, ferde</b> lap</li>
+          <li><b>gyengébb fény</b>, az asztalra eső árnyék, egyenletes árnyék a lapon sötét asztalon</li>
+          <li>kisebb lap a képen</li>
+        </ul>
+        <h4 class="warn-t">Ilyenkor általában kézi igazítást kérsz</h4>
+        <ul>
+          <li>fehér vagy világos lap <b>fehér / világos asztalon</b></li>
+          <li><b>sakktábla-, csíkos, rács- vagy erősen mintás</b> asztal</li>
+          <li>erős <b>árnyék a lapon</b> mintás (pl. fa) asztalon</li>
+          <li>szöveg vagy kép <b>egészen a lap széléig</b> ér</li>
+          <li>a lap széle <b>kilóg a képből</b>, vagy nem látszik az egész lap</li>
+          <li>ha az app nem talál lapot, vagy nem biztos benne</li>
+        </ul>
+        <h4>Ajánlott</h4>
+        <p>Tedd a lapot <b>sötétebb, egyszínű alapra</b>, jó fényben, és úgy tartsd a telefont, hogy az <b>egész lap belül van a keretben</b>, a széleitől egy kis hellyel.</p>
+        <p class="muted small-text">Ezt generált tesztképeken mértem, nem valódi fotókon: valós körülmények között eltérhet. A vágást a beolvasás után mindig kézzel is javíthatod.</p>
+      </div>
+    </details>
     <p id="shake-status" class="muted small-text pad"></p>
     <p class="muted small-text pad">A kézi vágásjavítás kikapcsolt automatikus vágásnál is elérhető a beolvasás után.</p>
 

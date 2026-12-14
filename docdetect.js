@@ -23,7 +23,10 @@
 const WORK_MAX = 640;
 const SHADE_SAT = 0.07;   // ennyivel lehet telítettebb az árnyékos papír, mint a világos
 const SHADE_MIN = 0.42;   // az árnyékos papír legalább ennyire világos a papír fehérjéhez képest
-const HIGH = { score: 0.74, supMin: 0.62 };   // ennél jobb eredményt vágunk automatikusan
+const HIGH = { score: 0.82, supMin: 0.75 };   // ennél jobb eredményt vágunk automatikusan
+const AGREE_TOL = 0.03;     // két módszer találata ennyire (az átló törtrésze) eshet egymás mellé
+const AGREE_SCORE = 0.55;
+let REQUIRE_AGREE = true;
 const LOW = { score: 0.30 };                  // ez alatt nincs értelmes javaslat
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -766,6 +769,22 @@ function detectImage(img, opts) {
   }
 
   const ev = best.ev;
+  // Két, egymástól független módszer (vonalkeresés és területfoltozás) ugyanazt a négyszöget találta-e?
+  const fam = (src) => (src.indexOf('hough') === 0 ? 'h' : 'r');
+  const diag = Math.hypot(P.w, P.h);
+  const near = (a, b) => {
+    for (let sh = 0; sh < 4; sh++) {
+      let m = 0;
+      for (let i = 0; i < 4; i++) m = Math.max(m, Math.hypot(a[i][0] - b[(i + sh) % 4][0], a[i][1] - b[(i + sh) % 4][1]));
+      if (m <= AGREE_TOL * diag) return true;
+    }
+    return false;
+  };
+  let agree = false;
+  for (const c of scored.concat(pool)) {
+    if (fam(c.src) !== fam(best.src) && c.ev.score >= AGREE_SCORE && near(c.q, best.q)) { agree = true; break; }
+  }
+  ev.agree = agree;
   if (ev.score < LOW.score) return { quad: null, confidence: ev.score, level: 'none', info: ev, candidates: scored.length };
   const flags = [];
   if (ev.score < HIGH.score) flags.push('score');
@@ -773,6 +792,7 @@ function detectImage(img, opts) {
   if (ev.ringOut > 0.3) flags.push('ring');
   if (ev.over > 0.012) flags.push('frame');
   if (ev.area > 0.97) flags.push('full');
+  if (REQUIRE_AGREE && !agree) flags.push('agree');
   const level = flags.length === 0 ? 'high' : 'low';
 
   // biztonsági ráhagyás kifelé (a lap méretéhez igazítva), hogy a szöveg / sarok ne csonkuljon
@@ -814,5 +834,5 @@ const _test = {
   evaluateQuad
 };
 
-return { detect, detectImage, HIGH, LOW, _test };
+return { detect, detectImage, HIGH, LOW, _test, setRequireAgree(v) { REQUIRE_AGREE = !!v; } };
 });

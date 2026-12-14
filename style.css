@@ -346,3 +346,18 @@ button { font-family: inherit; color: inherit; }
   box-shadow: 0 6px 22px rgba(0,0,0,.5); border: 1px solid var(--border);
 }
 .toast[hidden] { display: none; }
+
+/* ---------- Az automatikus vágás leírása ---------- */
+.info { margin-top: 14px; }
+.info summary { display: flex; align-items: center; gap: 10px; padding: 14px 16px; font-weight: 600; font-size: 16.5px; cursor: pointer; list-style: none; }
+.info summary::-webkit-details-marker { display: none; }
+.info summary .ic { width: 20px; height: 20px; color: var(--blue); }
+.info summary::after { content: ''; margin-left: auto; width: 8px; height: 8px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: rotate(45deg); transition: transform .2s; }
+.info[open] summary::after { transform: rotate(-135deg); }
+.info-body { padding: 0 16px 16px; font-size: 14.5px; line-height: 1.45; }
+.info-body p { margin: 0 0 10px; }
+.info-body h4 { margin: 14px 0 6px; font-size: 13px; letter-spacing: .04em; text-transform: uppercase; }
+.info-body h4.ok { color: #34c759; }
+.info-body h4.warn-t { color: #ffb454; }
+.info-body ul { margin: 0 0 6px; padding-left: 20px; }
+.info-body li { margin: 3px 0; }
