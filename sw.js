@@ -1,5 +1,5 @@
 // Offline működés: az app fájljait eltároljuk, és a háttérben frissítjük.
-const CACHE = 'szkenner-v6';
+const CACHE = 'szkenner-v7';
 const ASSETS = [
   './',
   './index.html',
