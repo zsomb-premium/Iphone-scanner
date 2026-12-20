@@ -1,4 +1,4 @@
-# Szkenner – telepítés Windowsról, egyszer
+[# Szkenner – telepítés Windowsról, egyszer
 
 Ez egy webapp (PWA). Nem kell hozzá Mac, Xcode, Apple fejlesztői fiók, és **nem jár le**: egyszer felteszed a kezdőképernyőre, és megmarad.
 
@@ -50,3 +50,34 @@ Az app a fájlokat egy ingyenes GitHub-oldalról tölti be egyszer, utána offli
 ## Frissítés később
 
 Ha módosítani akarsz valamit, töltsd fel újra a megváltozott fájlokat a repóba, és növeld a `sw.js` elején a `CACHE` verziószámát (pl. `szkenner-v7`; a jelenlegi verzió `szkenner-v6`). Az új verzió a következő indításnál töltődik be: ha még a régit látod, zárd be teljesen az appot (felhúzás az app-váltóból), és nyisd meg újra, szükség esetén kétszer.
+](https://zsomb-premium.github.io/Iphone-scanner/
+Telepítés az iPhone-ra (egyszer)
+
+1. Nyisd meg a fenti címet az iPhone-on **Safariban** (más böngészőből nem lehet kezdőképernyőre tenni rendesen).
+2. Alul a **Megosztás** gomb (négyzet felfelé nyíllal) › **Hozzáadás a főképernyőhöz** › **Hozzáadás**.
+3. Innentől a főképernyőn lévő **Szkenner** ikonról indítsd, mint bármelyik appot.
+4. Első indításnál engedélyezd a **kamerát**, és az első „Szkennelés indítása" gombnál a **mozgás és tájolás** hozzáférést (ez kell a rázáshoz).
+
+## Használat
+
+- **Főoldal**: napi sorozat 🔥 heti nézettel, statisztika, a **mentés formátuma** (PDF / JPG / PNG) egy érintéssel állítható, és a legutóbbi szkennelések listája. Egy korábbi dokumentumra rábökve újra elmentheted vagy megoszthatod.
+- **Szkennelés indítása** › kamera › beolvasás után előnézet:
+  - **Újra** (felül): ugyanazt az oldalt újra beolvassa. A telefon megrázása ugyanezt csinálja.
+  - **Folytatás** (balra): eltárolja az oldalt, jöhet a következő.
+  - **Befejezés** (jobbra): **Mentés a telefonra** vagy **Megosztás**.
+  - **Elvetés** (bal felül): eldobja az egész beolvasást, és visszavisz a főoldalra (előtte rákérdez).
+- **Automatikus körbevágás**: az app megkeresi a lap szélét (elfordult lapnál, gyengébb fényben, mintás vagy árnyékos asztalon is), és ráhagy egy kis ráhagyást, hogy a szöveg és a sarkok ne csonkuljanak. **Csak akkor vág magától, ha biztos benne** (két független módszernek is ugyanazt a keretet kell adnia). Ha nem biztos, megnyitja a kézi igazítást a javasolt kerettel és egy sárga figyelmeztetéssel, te csak a sarkokat húzod a helyükre, és koppintasz a **Kész** gombra. (A **Vissza** a teljes képet tartja meg.)
+- Hogy mit ismer fel jól és mit nem, a **Beállítások › Mikor vág automatikusan?** részben olvasható.
+- **Vágás** gomb az előnézetnél: bármikor kézzel is finomíthatod a vágást (a négy sarok húzható; az **Automatikus** gomb újra megkeresi a lapot, a **Teljes kép** pedig levesz minden vágást).
+- **Vissza** gomb van a kamerán, a vágásnál, a befejezésnél, a korábbi dokumentumnál és a beállításokban is.
+- **Nyelv · Language**: az app magyarul és angolul is tud. Első indításkor a telefon nyelvét követi (magyar telefon → magyar, minden más → angol), a **Beállítások tetején** bármikor átváltható, és megjegyzi.
+- **Beállítások** (⚙︎): formátum, valamint ki/be kapcsolható funkciók (alapból mind be van kapcsolva): rázás = Újra, automatikus körbevágás, napi sorozat, előzmények megőrzése. Itt törölheted az előzményeket is.
+- 🔥 **Napi sorozat**: naponta elég egyszer megnyitni. Ha kimarad egy nap, újraindul 1-ről.
+
+## Tudnivalók
+
+- **Mentés a telefonra**: a fájl a Safari letöltései közé kerül (Fájlok app › Letöltések). Ha nálad ez valamiért nem jelenik meg, a **Megosztás** gombbal a *Mentés a Fájlokba* vagy a *Kép mentése* (Fotók) is mindig működik.
+- **Megosztás**: a szokásos iOS megosztó-lap, ahol a telepített appok (Mail, Outlook, Messenger, Üzenetek, AirDrop…) jelennek meg.
+- A kamera-engedélyt az iOS webappoknál néha újra megkérdezheti induláskor.
+- Az előzmények (legutóbbi 10 dokumentum), a napi sorozat és a beállítások a telefonon tárolódnak. Ha törlöd az ikont vagy a Safari adatait, nullázódnak.
+)
