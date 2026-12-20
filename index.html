@@ -85,8 +85,9 @@
   </header>
   <div class="camera-wrap">
     <video id="video" playsinline muted autoplay></video>
+    <canvas id="live-canvas" class="live-canvas"></canvas>
     <div class="frame"><span></span><span></span><span></span><span></span></div>
-    <div class="hint-chip" data-i18n="scan.hint">Helyezd a lapot a keretbe</div>
+    <div id="scan-hint" class="hint-chip">Helyezd a lapot a keretbe</div>
     <div id="cam-msg" class="overlay" hidden>
       <i class="ic big-ic" data-icon="camera-off"></i>
       <p id="cam-msg-text"></p>
@@ -141,7 +142,12 @@
       <div class="handle" data-i="1"></div>
       <div class="handle" data-i="2"></div>
       <div class="handle" data-i="3"></div>
+      <div class="mid" data-e="0"></div>
+      <div class="mid" data-e="1"></div>
+      <div class="mid" data-e="2"></div>
+      <div class="mid" data-e="3"></div>
     </div>
+    <div id="loupe" class="loupe" hidden><canvas></canvas></div>
   </div>
   <footer class="actions">
     <p id="crop-hint" class="muted center small-text">Húzd a pontokat a lap sarkaihoz.</p>
@@ -215,6 +221,8 @@
     <div class="card list">
       <label class="opt"><span class="opt-main"><b data-i18n="set.shake">Rázás = Újra gomb</b><em data-i18n="set.shake.sub">a telefon megrázása újra beolvassa az oldalt</em></span><input type="checkbox" id="set-shake" class="switch"></label>
       <label class="opt"><span class="opt-main"><b data-i18n="set.autocrop">Automatikus körbevágás</b><em data-i18n="set.autocrop.sub">csak akkor vág, ha biztos benne, különben kézi igazítás</em></span><input type="checkbox" id="set-autocrop" class="switch"></label>
+      <label class="opt"><span class="opt-main"><b data-i18n="set.live">Élő keret a kamerában</b><em data-i18n="set.live.sub">már fotózás előtt mutatja, hol találta a lapot, és tippeket ad</em></span><input type="checkbox" id="set-live" class="switch"></label>
+      <label class="opt"><span class="opt-main"><b data-i18n="set.autoshoot">Automatikus fotózás</b><em data-i18n="set.autoshoot.sub">magától fotóz, ha a lap biztosan és mozdulatlanul látszik</em></span><input type="checkbox" id="set-autoshoot" class="switch"></label>
       <label class="opt"><span class="opt-main"><b data-i18n="set.streak">Napi sorozat</b><em data-i18n="set.streak.sub">tűz ikon és heti nézet a főoldalon</em></span><input type="checkbox" id="set-streak" class="switch"></label>
       <label class="opt"><span class="opt-main"><b data-i18n="set.history">Előzmények megőrzése</b><em data-i18n="set.history.sub">a legutóbbi 10 dokumentum a telefonon marad</em></span><input type="checkbox" id="set-history" class="switch"></label>
     </div>
@@ -222,12 +230,15 @@
       <summary><i class="ic" data-icon="zap"></i><span data-i18n="info.title">Mikor vág automatikusan?</span></summary>
       <div class="info-body">
         <p data-i18n-html="info.intro"></p>
+        <p data-i18n-html="info.live"></p>
+        <p data-i18n-html="info.manual"></p>
         <h4 class="ok" data-i18n="info.ok.h">Jól felismeri</h4>
         <ul>
           <li data-i18n-html="info.ok.1"></li>
           <li data-i18n-html="info.ok.2"></li>
           <li data-i18n-html="info.ok.3"></li>
           <li data-i18n-html="info.ok.4"></li>
+          <li data-i18n-html="info.ok.5"></li>
         </ul>
         <h4 class="warn-t" data-i18n="info.no.h">Ilyenkor általában kézi igazítást kérsz</h4>
         <ul>
@@ -268,6 +279,7 @@
 
 <script src="i18n.js"></script>
 <script src="docdetect.js"></script>
+<script src="live.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

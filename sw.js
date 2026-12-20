@@ -7,6 +7,8 @@ const ASSETS = [
   './app.js',
   './i18n.js',
   './docdetect.js',
+  './live.js',
+  './livework.js',
   './manifest.webmanifest',
   './icons/icon-192.png',
   './icons/icon-512.png',

@@ -64,7 +64,7 @@ const store = {
 
 // Minden funkció alapból be van kapcsolva, a formátum PDF.
 const settings = Object.assign(
-  { format: 'pdf', shake: true, autoCrop: true, streak: true, history: true, lang: I18N.detect() },
+  { format: 'pdf', shake: true, autoCrop: true, liveFrame: true, autoShoot: true, streak: true, history: true, lang: I18N.detect() },
   store.get('szk.settings', {})
 );
 I18N.setLang(settings.lang);
@@ -254,6 +254,7 @@ let current = 'home';
 function show(name) {
   document.querySelectorAll('.view').forEach((v) => { v.hidden = v.id !== 'view-' + name; });
   current = name;
+  if (name !== 'scan' && window.Live) window.Live.stop();
 }
 
 let toastTimer = null;
@@ -591,10 +592,34 @@ function updateTitles() {
   }
 }
 
+let lastCapturedLive = null;   // az előző oldal élő kerete (új lapnál meg kell változnia a képnek)
+let pendingNeedChange = null;
+
 async function enterScan() {
   show('scan');
   updateTitles();
-  await startCamera();
+  $('#scan-hint').textContent = t('scan.hint');
+  $('#scan-hint').classList.remove('ok', 'warn');
+  const live = settings.autoCrop && settings.liveFrame && !!window.Live;
+  document.querySelector('#view-scan .frame').hidden = live;
+  const ok = await startCamera();
+  if (ok && live && current === 'scan') {
+    window.Live.start({
+      video,
+      canvas: $('#live-canvas'),
+      chip: $('#scan-hint'),
+      ring: $('#btn-shutter'),
+      t,
+      isBusy: () => busy,
+      autoShoot: () => settings.autoShoot,
+      onAutoShoot: () => shoot(),
+      lastCaptured: pendingNeedChange
+    });
+  } else {
+    $('#scan-hint').textContent = t('scan.hint');
+    $('#scan-hint').classList.remove('ok', 'warn');
+  }
+  pendingNeedChange = null;
 }
 
 function resetSession() {
@@ -603,6 +628,7 @@ function resetSession() {
   pages = []; original = null; cropped = null;
   quad = FULL();
   busy = false;
+  lastCapturedLive = null; pendingNeedChange = null;
 }
 
 function goHome() {
@@ -629,7 +655,10 @@ async function shoot() {
   await nextFrame();
   const frame = grabFrame();
   if (!frame) { setBusy(false); toast(t('err.capture')); return; }
-  await processImage(frame);
+  const live = window.Live && settings.liveFrame ? window.Live.summary() : null;
+  if (window.Live) window.Live.stop();
+  lastCapturedLive = live ? live.quad : null;
+  await processImage(frame, live);
 }
 
 /* Javaslat a kézi vágáshoz, ha a felismerés nem elég biztos */
@@ -640,7 +669,26 @@ function suggestionFor(det) {
   return [{ x: 0.06, y: 0.06 }, { x: 0.94, y: 0.06 }, { x: 0.94, y: 0.94 }, { x: 0.06, y: 0.94 }];
 }
 
-async function processImage(canvas) {
+/* Az élő kamerakép (több képkocka) és a végső fotó felismerésének összevetése.
+ * - Ha a fotón biztosnak tűnik, de az élő kép mást mutatott: inkább kézi igazítás.
+ * - Ha a fotón csak kicsit bizonytalan, de több élő képkocka pontosan ugyanott látta: vághat. */
+function combineWithLive(det, live) {
+  if (!det || !det.quad || !live || !window.Live) return det;
+  const ref = det.edgeQuad || det.quad;
+  const d = window.Live.diagDist(ref, live.quad, live.aspect || 0.75);
+  det.liveDist = d; det.liveFrames = live.frames;
+  if (det.level === 'high' && live.frames >= 2 && d > 0.05) {
+    det.level = 'low';
+    det.flags = (det.flags || []).concat('live');
+  } else if (det.level === 'low' && live.frames >= 3 && d <= 0.022 && det.confidence >= 0.65 &&
+             (det.flags || []).every((f) => f === 'agree' || f === 'score')) {
+    det.level = 'high';
+    det.upgradedByLive = true;
+  }
+  return det;
+}
+
+async function processImage(canvas, live) {
   setBusy(true);
   await nextFrame();
   try {
@@ -649,7 +697,9 @@ async function processImage(canvas) {
     let det = null;
     if (settings.autoCrop) {
       try { det = window.DocDetect ? window.DocDetect.detect(original) : null; } catch (e) { console.error(e); }
+      det = combineWithLive(det, live);
     }
+    lastDet = det && det.quad ? det : null;
     if (det && det.level === 'high' && det.quad) {
       // biztos a felismerés: automatikusan vágunk
       quad = det.quad;
@@ -690,6 +740,7 @@ function showReview() {
 function rescan() {
   if (busy) return;
   original = null; cropped = null;
+  pendingNeedChange = null;
   enterScan();
 }
 
@@ -706,6 +757,7 @@ async function keepAndContinue() {
   }
   busy = false;
   original = null; cropped = null;
+  pendingNeedChange = lastCapturedLive;   // ugyanazt a lapot ne fotózza le újra magától
   enterScan();
 }
 
@@ -773,6 +825,98 @@ function renderCrop() {
     h.style.left = p.x * 100 + '%';
     h.style.top = p.y * 100 + '%';
   });
+  document.querySelectorAll('.mid').forEach((h) => {
+    const i = +h.dataset.e, a = editQuad[i], b = editQuad[(i + 1) % 4];
+    h.style.left = (a.x + b.x) * 50 + '%';
+    h.style.top = (a.y + b.y) * 50 + '%';
+    // a fogantyú az él irányába fordul
+    const r = $('#crop-stage').getBoundingClientRect();
+    const ang = Math.atan2((b.y - a.y) * r.height, (b.x - a.x) * r.width) * 180 / Math.PI;
+    h.style.setProperty('--rot', ang + 'deg');
+  });
+}
+
+/* ---------- Nagyító és élre tapadás a kézi vágáshoz ---------- */
+let lastDet = null;          // az utolsó felismerés (a sarkai tapadási pontok)
+let cropPixels = null;       // a vágószerkesztő képének pixelei (élkereséshez)
+const LOUPE = 128, LOUPE_ZOOM = 2.6;
+
+function snapTargets() {
+  const out = [];
+  if (lastDet) {
+    for (const q of [lastDet.edgeQuad, lastDet.quad]) if (q) q.forEach((p) => out.push(p));
+  }
+  return out;
+}
+
+function showLoupe(p) {
+  const loupe = $('#loupe');
+  const src = $('#crop-canvas');
+  const stage = $('#crop-stage').getBoundingClientRect();
+  const area = $('#crop-area').getBoundingClientRect();
+  const lx = stage.left - area.left + p.x * stage.width;
+  const ly = stage.top - area.top + p.y * stage.height;
+  // az ujj fölé tesszük; ha nincs hely, alá
+  const top = ly - LOUPE - 60 < 0 ? ly + 60 : ly - LOUPE - 60;
+  loupe.style.left = clamp(lx - LOUPE / 2, 4, area.width - LOUPE - 4) + 'px';
+  loupe.style.top = top + 'px';
+  loupe.hidden = false;
+  const c = loupe.querySelector('canvas');
+  const dpr = window.devicePixelRatio || 1;
+  if (c.width !== LOUPE * dpr) { c.width = LOUPE * dpr; c.height = LOUPE * dpr; }
+  const x = c.getContext('2d');
+  x.setTransform(dpr, 0, 0, dpr, 0, 0);
+  x.fillStyle = '#000'; x.fillRect(0, 0, LOUPE, LOUPE);
+  // a kép: egy stage-képpont = src.width/stage.width forráspixel
+  const k = src.width / stage.width;
+  const sw = (LOUPE / LOUPE_ZOOM) * k;
+  x.imageSmoothingQuality = 'high';
+  x.drawImage(src, p.x * src.width - sw / 2, p.y * src.height - sw / 2, sw, sw, 0, 0, LOUPE, LOUPE);
+  // a keret élei a nagyítóban
+  const toL = (q) => [(q.x - p.x) * src.width / sw * LOUPE + LOUPE / 2, (q.y - p.y) * src.height / sw * LOUPE + LOUPE / 2];
+  x.strokeStyle = 'rgba(59,130,246,.95)'; x.lineWidth = 2;
+  x.beginPath();
+  editQuad.forEach((q, i) => { const [a, b] = toL(q); i ? x.lineTo(a, b) : x.moveTo(a, b); });
+  x.closePath(); x.stroke();
+  // célkereszt
+  x.strokeStyle = 'rgba(255,255,255,.9)'; x.lineWidth = 1;
+  x.beginPath(); x.moveTo(LOUPE / 2 - 9, LOUPE / 2); x.lineTo(LOUPE / 2 + 9, LOUPE / 2);
+  x.moveTo(LOUPE / 2, LOUPE / 2 - 9); x.lineTo(LOUPE / 2, LOUPE / 2 + 9); x.stroke();
+}
+
+function hideLoupe() { $('#loupe').hidden = true; }
+
+// húzás közben: mágneses tapadás a felismert sarkokra (kis távolságon belül)
+function magnet(p) {
+  const r = $('#crop-stage').getBoundingClientRect();
+  let best = null, bd = 16;   // képernyő-pont
+  for (const q of snapTargets()) {
+    const d = Math.hypot((q.x - p.x) * r.width, (q.y - p.y) * r.height);
+    if (d < bd) { bd = d; best = q; }
+  }
+  return best ? { x: best.x, y: best.y, snapped: true } : p;
+}
+
+// elengedéskor: a sarkot a kép valódi éleihez igazítjuk (ha van ott egyértelmű él)
+function snapCornerToEdges(i) {
+  const G = window.DocDetect && window.DocDetect.geom;
+  if (!G || !cropPixels) return;
+  const { data, w, h } = cropPixels;
+  try {
+    const q = editQuad.map((p) => [p.x * (w - 1), p.y * (h - 1)]);
+    const cw = G.ensureClockwise(q);
+    const sw = $('#crop-stage').getBoundingClientRect().width || w;
+    const reach = Math.max(5, Math.round(11 * w / sw));   // kb. 11 képernyőpontnyi sávban keres
+    const fin = G.refineEdges(G.makeSampler(data, w, h, 4), w, h, cw, reach);
+    if (!fin) return;
+    const grown = G.growQuad(fin, 1.2 * Math.max(w, h) / 640);
+    // a húzott sarok párja a finomított négyszögben (a legközelebbi sarok)
+    const cur = q[i];
+    let bj = 0, bd = Infinity;
+    grown.forEach((g, j) => { const d = Math.hypot(g[0] - cur[0], g[1] - cur[1]); if (d < bd) { bd = d; bj = j; } });
+    if (bd > reach * 2.2) return;
+    editQuad[i] = { x: clamp(grown[bj][0] / (w - 1), 0, 1), y: clamp(grown[bj][1] / (h - 1), 0, 1) };
+  } catch (e) { /* marad, ahova húzta */ }
 }
 
 let cropHintKind = 'normal';
@@ -793,7 +937,11 @@ function openCrop(initial, hint) {
   const s = Math.min(1, 1400 / Math.max(original.width, original.height));
   canvas.width = Math.round(original.width * s);
   canvas.height = Math.round(original.height * s);
-  canvas.getContext('2d').drawImage(original, 0, 0, canvas.width, canvas.height);
+  const cx = canvas.getContext('2d', { willReadFrequently: true });
+  cx.drawImage(original, 0, 0, canvas.width, canvas.height);
+  try { cropPixels = { data: cx.getImageData(0, 0, canvas.width, canvas.height).data, w: canvas.width, h: canvas.height }; }
+  catch (e) { cropPixels = null; }
+  hideLoupe();
   layoutCropStage();
   renderCrop();
 }
@@ -801,18 +949,63 @@ function openCrop(initial, hint) {
 function setupCropHandles() {
   document.querySelectorAll('.handle').forEach((h) => {
     const i = +h.dataset.i;
+    let grab = null, moved = false;
     h.addEventListener('pointerdown', (e) => {
       dragging = i;
+      moved = false;
       h.setPointerCapture(e.pointerId);
+      const r = $('#crop-stage').getBoundingClientRect();
+      // az ujj és a sarok közti eltolás megmarad (nem ugrik a sarok az ujj alá)
+      grab = { dx: editQuad[i].x - (e.clientX - r.left) / r.width, dy: editQuad[i].y - (e.clientY - r.top) / r.height };
+      h.classList.add('active');
+      showLoupe(editQuad[i]);
       e.preventDefault();
     });
     h.addEventListener('pointermove', (e) => {
       if (dragging !== i) return;
       const r = $('#crop-stage').getBoundingClientRect();
-      editQuad[i] = { x: clamp((e.clientX - r.left) / r.width, 0, 1), y: clamp((e.clientY - r.top) / r.height, 0, 1) };
+      const p = { x: clamp((e.clientX - r.left) / r.width + grab.dx, 0, 1), y: clamp((e.clientY - r.top) / r.height + grab.dy, 0, 1) };
+      const m = magnet(p);
+      editQuad[i] = { x: m.x, y: m.y };
+      h.classList.toggle('snapped', !!m.snapped);
+      moved = true;
+      renderCrop();
+      showLoupe(editQuad[i]);
+    });
+    const end = () => {
+      if (dragging !== i) return;
+      dragging = -1;
+      h.classList.remove('active', 'snapped');
+      hideLoupe();
+      if (moved && settings.autoCrop) { snapCornerToEdges(i); renderCrop(); }
+    };
+    h.addEventListener('pointerup', end);
+    h.addEventListener('pointercancel', end);
+  });
+
+  // élközépi fogantyúk: a teljes élt tolják el, merőlegesen
+  document.querySelectorAll('.mid').forEach((h) => {
+    const e0 = +h.dataset.e;
+    let start = null;
+    h.addEventListener('pointerdown', (e) => {
+      h.setPointerCapture(e.pointerId);
+      start = { x: e.clientX, y: e.clientY, a: { ...editQuad[e0] }, b: { ...editQuad[(e0 + 1) % 4] } };
+      h.classList.add('active');
+      e.preventDefault();
+    });
+    h.addEventListener('pointermove', (e) => {
+      if (!start) return;
+      const r = $('#crop-stage').getBoundingClientRect();
+      const ax = start.a.x * r.width, ay = start.a.y * r.height, bx = start.b.x * r.width, by = start.b.y * r.height;
+      const len = Math.hypot(bx - ax, by - ay) || 1;
+      const nx = -(by - ay) / len, ny = (bx - ax) / len;
+      const d = (e.clientX - start.x) * nx + (e.clientY - start.y) * ny;
+      const mv = (p) => ({ x: clamp(p.x + nx * d / r.width, 0, 1), y: clamp(p.y + ny * d / r.height, 0, 1) });
+      editQuad[e0] = mv(start.a);
+      editQuad[(e0 + 1) % 4] = mv(start.b);
       renderCrop();
     });
-    const end = () => { if (dragging === i) dragging = -1; };
+    const end = () => { start = null; h.classList.remove('active'); };
     h.addEventListener('pointerup', end);
     h.addEventListener('pointercancel', end);
   });
@@ -1062,6 +1255,10 @@ function renderSettings() {
   renderFormat();
   $('#set-shake').checked = settings.shake;
   $('#set-autocrop').checked = settings.autoCrop;
+  $('#set-live').checked = settings.liveFrame;
+  $('#set-autoshoot').checked = settings.autoShoot;
+  $('#set-live').disabled = !settings.autoCrop;
+  $('#set-autoshoot').disabled = !settings.autoCrop || !settings.liveFrame;
   $('#set-streak').checked = settings.streak;
   $('#set-history').checked = settings.history;
   $('#shake-status').textContent = settings.shake && (motionState === 'denied' || motionState === 'unsupported') ? shakeMessage() : '';
@@ -1097,7 +1294,9 @@ function setupSettings() {
     if (settings.shake) await enableShake();   // az engedélykérés közvetlen érintéshez kötött
     renderSettings();
   });
-  $('#set-autocrop').addEventListener('change', (e) => { settings.autoCrop = e.target.checked; saveSettings(); });
+  $('#set-autocrop').addEventListener('change', (e) => { settings.autoCrop = e.target.checked; saveSettings(); renderSettings(); });
+  $('#set-live').addEventListener('change', (e) => { settings.liveFrame = e.target.checked; saveSettings(); renderSettings(); });
+  $('#set-autoshoot').addEventListener('change', (e) => { settings.autoShoot = e.target.checked; saveSettings(); });
   $('#set-streak').addEventListener('change', (e) => { settings.streak = e.target.checked; saveSettings(); });
   $('#set-history').addEventListener('change', (e) => { settings.history = e.target.checked; saveSettings(); });
   $('#btn-clear-history').addEventListener('click', async () => {
@@ -1169,6 +1368,7 @@ function init() {
     try {
       const det = window.DocDetect ? window.DocDetect.detect(original) : null;
       if (det && det.quad) {
+        lastDet = det;
         editQuad = det.quad;
         renderCrop();
         setCropHint(det.level === 'high' ? 'normal' : 'uncertain');

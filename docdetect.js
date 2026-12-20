@@ -3,14 +3,18 @@
  *
  * Elv:
  *  1. Kontrasztnyújtás (gyenge fényhez), enyhe simítás.
- *  2. Jelöltek előállítása kétféle, egymástól független módon:
+ *  2. Jelöltek előállítása háromféle, egymástól független módon:
  *     - régió alapú: világos folt -> konvex burok -> befoglaló négyszög (forgatásra érzéketlen),
- *     - vonal alapú: élek -> Hough vonalak -> négy vonalból négyszög (árnyékra, mintára kevésbé érzékeny).
+ *     - vonal alapú: élek -> Hough vonalak -> négy vonalból négyszög (árnyékra, mintára kevésbé érzékeny),
+ *     - élkontúr alapú: vékonyított élkép -> az élek által bezárt terület -> négyszög.
+ *     Automatikusan csak akkor vágunk, ha legalább két módszer ugyanazt a négyszöget adja.
  *  3. Minden jelöltet UGYANAZ a pontozás értékel: a négy oldal mentén mérjük, hogy tényleg
  *     van-e éles világos->sötét átmenet (papír -> asztal), nem lóg-e papírszerű rész a kereten kívül,
  *     és a geometria (szögek, méret) hihető-e.
- *  4. A legjobbakat élenként finomítjuk (egyenes illesztés), a sarkokat a vonalak metszéséből
- *     számoljuk (így a takart / levágott sarok sem csonkul), és kapnak egy kis biztonsági ráhagyást.
+ *  4. A legjobbakat élenként finomítjuk (egyenes illesztés), majd képpont alatti pontossággal
+ *     (a telefonon a nagy felbontású képen is) újraillesztjük az éleket; a sarkokat a vonalak
+ *     metszéséből számoljuk (így a takart sarok sem csonkul), és kapnak egy kis biztonsági ráhagyást.
+ *     Világos asztalon külön, szigorú próba dönt (egyenletes környezet, minden oldalon éles él).
  *  5. Megbízhatósági szint: 'high' (nyugodtan vágható), 'low' (javaslat, kézi javítással),
  *     'none' (nem talált lapot).
  */
@@ -21,6 +25,7 @@
 'use strict';
 
 const WORK_MAX = 640;
+const MIN_AREA = 0.035;   // a lap legalább ekkora része legyen a képnek (kártya, blokk is)
 const SHADE_SAT = 0.07;   // ennyivel lehet telítettebb az árnyékos papír, mint a világos
 const SHADE_MIN = 0.42;   // az árnyékos papír legalább ennyire világos a papír fehérjéhez képest
 const HIGH = { score: 0.82, supMin: 0.75 };   // ennél jobb eredményt vágunk automatikusan
@@ -322,7 +327,7 @@ function regionCandidates(P, out) {
       const mask = new Uint8Array(w * h);
       for (let i = 0; i < w * h; i++) mask[i] = arr[i] > t ? 1 : 0;
       const opened = openMask(mask, w, h, 2);
-      const { label, comps } = components(opened, w, h, w * h * 0.06, 2);
+      const { label, comps } = components(opened, w, h, w * h * MIN_AREA * 0.8, 3);
       for (const c of comps) {
         if (c.area > w * h * 0.985) continue;
         const hull = convexHull(boundaryPoints(label, c.id, w, h));
@@ -337,6 +342,87 @@ function regionCandidates(P, out) {
 /* ======================================================================= */
 /* Jelöltek: vonal alapú (Hough)                                           */
 /* ======================================================================= */
+/* ------------------------------------------------------------------ */
+/* 3. módszer: élkép (Canny-szerű) által bezárt területek             */
+/* ------------------------------------------------------------------ */
+function edgeMap(P, hi) {
+  const { w, h } = P;
+  const { mag, gx, gy } = P.grad;
+  const lo = hi * 0.45;
+  // élvékonyítás (nem-maximum elnyomás) a gradiens irányában
+  const nms = new Float32Array(w * h);
+  for (let y = 1; y < h - 1; y++) {
+    for (let x = 1; x < w - 1; x++) {
+      const i = y * w + x, m = mag[i];
+      if (m < lo) continue;
+      const ax = Math.abs(gx[i]), ay = Math.abs(gy[i]);
+      let a, b;
+      if (ay <= ax * 0.4142) { a = mag[i - 1]; b = mag[i + 1]; }
+      else if (ax <= ay * 0.4142) { a = mag[i - w]; b = mag[i + w]; }
+      else if ((gx[i] > 0) === (gy[i] > 0)) { a = mag[i - w - 1]; b = mag[i + w + 1]; }
+      else { a = mag[i - w + 1]; b = mag[i + w - 1]; }
+      if (m >= a && m >= b) nms[i] = m;
+    }
+  }
+  // hiszterézis: az erős élekhez kapcsolódó gyenge élek is megmaradnak
+  const E = new Uint8Array(w * h);
+  const stack = new Int32Array(w * h);
+  let sp = 0;
+  for (let i = 0; i < w * h; i++) if (nms[i] >= hi) { E[i] = 1; stack[sp++] = i; }
+  while (sp) {
+    const p = stack[--sp];
+    const x = p % w, y = (p / w) | 0;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      const xx = x + dx, yy = y + dy;
+      if (xx < 0 || yy < 0 || xx >= w || yy >= h) continue;
+      const q = yy * w + xx;
+      if (!E[q] && nms[q] >= lo) { E[q] = 1; stack[sp++] = q; }
+    }
+  }
+  // kis rések bezárása (1 px-es tágítás)
+  const D = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    if (!E[y * w + x]) continue;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      const xx = x + dx, yy = y + dy;
+      if (xx >= 0 && yy >= 0 && xx < w && yy < h) D[yy * w + xx] = 1;
+    }
+  }
+  return D;
+}
+
+function edgeCandidates(P, out) {
+  const { w, h } = P;
+  const mags = [];
+  const m = P.grad.mag;
+  for (let i = 0; i < m.length; i += 7) mags.push(m[i]);
+  mags.sort((a, b) => a - b);
+  const pct = (f) => mags[Math.min(mags.length - 1, Math.floor(mags.length * f))];
+  const levels = [3, 5, 8, 12, pct(0.85), pct(0.93)].filter((v) => v >= 2.5).sort((a, b) => a - b);
+  const uniq = [];
+  for (const v of levels) if (!uniq.length || v > uniq[uniq.length - 1] * 1.15) uniq.push(v);
+  for (const hi of uniq) {
+    const D = edgeMap(P, hi);
+    const free = new Uint8Array(w * h);
+    for (let i = 0; i < w * h; i++) free[i] = D[i] ? 0 : 1;
+    const { label, comps } = components(free, w, h, w * h * MIN_AREA * 0.6, 8);
+    for (const c of comps) {
+      if (c.area > w * h * 0.95) continue;
+      // a kép szélét érintő terület a háttér (vagy a lap kilóg): kihagyjuk
+      let touch = 0;
+      for (let x = 0; x < w; x++) { if (label[x] === c.id) touch++; if (label[(h - 1) * w + x] === c.id) touch++; }
+      for (let y = 0; y < h; y++) { if (label[y * w] === c.id) touch++; if (label[y * w + w - 1] === c.id) touch++; }
+      if (touch > 4) continue;
+      const hull = convexHull(boundaryPoints(label, c.id, w, h));
+      if (hull.length < 4) continue;
+      const q1 = enclosingQuad(hull);
+      if (q1) out.push({ q: growQuad(q1, 1.5), src: 'edge' });
+      const q2 = minAreaRect(hull);
+      if (q2) out.push({ q: growQuad(q2, 1.5), src: 'edge-rect' });
+    }
+  }
+}
+
 function gradients(P) {
   const { w, h, chans } = P;
   const mag = new Float32Array(w * h), gx = new Float32Array(w * h), gy = new Float32Array(w * h);
@@ -494,7 +580,7 @@ function quickSupport(P, q) {
 function evaluateQuad(P, q) {
   const { w, h } = P;
   const area = polyArea(q) / (w * h);
-  if (!(area >= 0.08)) return null;
+  if (!(area >= MIN_AREA)) return null;
   const info = { area };
 
   // szögek és oldalak
@@ -595,7 +681,50 @@ function evaluateQuad(P, q) {
   }
   const ringMax = Math.max(...ring);
   info.ring = ring; info.ringOut = ringMax;
-  const ringFactor = ringMax <= 0.18 ? 1 : clamp(1 - (ringMax - 0.18) * 2.2, 0.08, 1);
+  let ringFactor = ringMax <= 0.18 ? 1 : clamp(1 - (ringMax - 0.18) * 2.2, 0.08, 1);
+
+  // Világos lap világos asztalon: a környezet papírszerűnek látszik, ezért külön, szigorú próba.
+  // Elfogadjuk, ha MIND a 4 oldalon kívül egyenletes, szöveg/él nélküli felület van, ami
+  // mindenhol nagyjából ugyanolyan (ugyanaz az asztal), és a lap minden oldalon egyformán,
+  // élesen világosabb nála. Egy lapon belüli él (szövegsor, árnyékhatár) ezen elbukik.
+  if (ringFactor < 1 && supMin >= 0.85) {
+    const outM = [], step = [], busy = [];
+    const thr = 5;
+    for (let s = 0; s < 4; s++) {
+      const a = q[s], b = q[(s + 1) % 4];
+      const dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy);
+      const nx = dy / len, ny = -dx / len;
+      const outs = [], steps = [];
+      let n = 0, edgy = 0;
+      for (let t = 0; t < 30; t++) {
+        const f = 0.08 + 0.84 * (t / 29);
+        const bx = a[0] + dx * f, by = a[1] + dy * f;
+        let o = 0, k = 0;
+        for (const d of [7, 10, 14, 18, 24, 30]) {
+          const x = bx + nx * d, y = by + ny * d;
+          if (!inFrame(P, x, y)) continue;
+          const xi = Math.round(x), yi = Math.round(y);
+          n++;
+          if (P.grad.mag[yi * w + xi] > thr) edgy++;
+          if (d <= 14) { o += samp(P.L, w, h, x, y); k++; }
+        }
+        const xin = bx - nx * 4, yin = by - ny * 4;
+        if (k && inFrame(P, xin, yin)) {
+          outs.push(o / k);
+          steps.push(samp(P.L, w, h, xin, yin) - o / k);
+        }
+      }
+      outs.sort((u, v) => u - v); steps.sort((u, v) => u - v);
+      outM.push(outs.length ? outs[outs.length >> 1] : 0);
+      // a lépcső alsó negyede: az oldal nagy részén is legyen meg
+      step.push(steps.length ? steps[steps.length >> 1] : 0);
+      busy.push(n ? edgy / n : 1);
+    }
+    const rng = Math.max(...outM) - Math.min(...outM);
+    info.white = { outM, step, busy, rng };
+    const ok = Math.min(...step.map(Math.abs)) >= 4 && Math.max(...busy) <= 0.06 && rng <= 16 && Math.min(...sharp) >= 0.8;
+    if (ok) { ringFactor = 1; info.whiteDesk = true; }
+  }
 
   const overFactor = info.over > 0.02 ? clamp(1 - (info.over - 0.02) * 6, 0.3, 1) : 1;
   // minőség: a döntéshez (méretfüggetlen); rang: a jelöltek sorba rendezéséhez (kicsit a nagyobbat kedveli)
@@ -683,6 +812,108 @@ function refineQuad(P, q, rounds) {
 }
 
 /* A négyszög oldalait kifelé tolja m képponttal */
+/* ------------------------------------------------------------------ */
+/* Képpont alatti élillesztés: minden oldal mentén megkeressük a       */
+/* legerősebb, azonos irányú átmenetet, és robusztus egyenest illesztünk */
+/* ------------------------------------------------------------------ */
+function makeSampler(data, w, h, stride) {
+  // fényesség bilineáris mintavétellel közvetlenül az RGBA adatból
+  const lum = (i) => 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+  return function (x, y) {
+    if (x < 0) x = 0; if (y < 0) y = 0;
+    if (x > w - 1.001) x = w - 1.001; if (y > h - 1.001) y = h - 1.001;
+    const x0 = x | 0, y0 = y | 0, fx = x - x0, fy = y - y0;
+    const i = (y0 * w + x0) * stride;
+    const a = lum(i), b = lum(i + stride), c = lum(i + w * stride), d = lum(i + w * stride + stride);
+    return (a * (1 - fx) + b * fx) * (1 - fy) + (c * (1 - fx) + d * fx) * fy;
+  };
+}
+
+function fitLineRobust(pts) {
+  // total least squares, majd a legrosszabb 30% elhagyása és újraillesztés
+  let use = pts;
+  let res = null;
+  for (let round = 0; round < 3; round++) {
+    let mx = 0, my = 0;
+    for (const p of use) { mx += p[0]; my += p[1]; }
+    mx /= use.length; my /= use.length;
+    let sxx = 0, syy = 0, sxy = 0;
+    for (const p of use) { const dx = p[0] - mx, dy = p[1] - my; sxx += dx * dx; syy += dy * dy; sxy += dx * dy; }
+    const ang = 0.5 * Math.atan2(2 * sxy, sxx - syy);
+    const d = [Math.cos(ang), Math.sin(ang)];
+    res = { p: [mx, my], d };
+    const dist = pts.map((p) => Math.abs((p[0] - mx) * d[1] - (p[1] - my) * d[0]));
+    const sorted = dist.slice().sort((a, b) => a - b);
+    const cut = Math.max(0.75, sorted[Math.floor(sorted.length * 0.7)]);
+    use = pts.filter((p, i) => dist[i] <= cut);
+    if (use.length < 6) break;
+  }
+  return res;
+}
+
+function refineEdges(getL, w, h, q, reach) {
+  const lines = [];
+  let total = 0, found = 0;
+  for (let s = 0; s < 4; s++) {
+    const a = q[s], b = q[(s + 1) % 4];
+    const dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy);
+    const tx = dx / len, ty = dy / len, nx = ty, ny = -tx;   // kifelé mutató normális
+    const pts = [];
+    const N = 40;
+    for (let k = 0; k < N; k++) {
+      const f = 0.1 + 0.8 * k / (N - 1);
+      const bx = a[0] + dx * f, by = a[1] + dy * f;
+      total++;
+      if (bx + nx * reach < 0 || by + ny * reach < 0 || bx + nx * reach > w - 1 || by + ny * reach > h - 1) continue;
+      // a normális mentén: belül - kívül különbség (a papír világosabb az asztalnál, vagy fordítva)
+      let bestV = 0, bestT = 0, vals = [];
+      const step = 0.5, half = 1.25;
+      for (let t = -reach; t <= reach + 1e-6; t += step) {
+        let v = 0;
+        for (let u = -1; u <= 1; u++) {   // az él mentén kicsit átlagolunk
+          const px = bx + tx * u * 1.5 + nx * t, py = by + ty * u * 1.5 + ny * t;
+          v += getL(px - nx * half, py - ny * half) - getL(px + nx * half, py + ny * half);
+        }
+        vals.push(v / 3);
+      }
+      // az előjelet a teljes oldal dönti el: itt még a nagyságot nézzük, előjellel együtt eltároljuk
+      let bi = 0;
+      for (let i = 0; i < vals.length; i++) if (Math.abs(vals[i]) > Math.abs(vals[bi])) bi = i;
+      bestV = vals[bi];
+      // parabolikus finomítás
+      let off = 0;
+      if (bi > 0 && bi < vals.length - 1) {
+        const l = Math.abs(vals[bi - 1]), c = Math.abs(vals[bi]), r = Math.abs(vals[bi + 1]);
+        const den = l - 2 * c + r;
+        if (den < 0) off = clamp(0.5 * (l - r) / den, -0.5, 0.5);
+      }
+      bestT = -reach + (bi + off) * step;
+      if (Math.abs(bestV) >= 6) pts.push({ x: bx + nx * bestT, y: by + ny * bestT, v: bestV, t: bestT });
+    }
+    if (pts.length < 12) return null;
+    // a többségi előjel (belül világosabb / sötétebb) tartjuk meg
+    const pos = pts.filter((p) => p.v > 0), neg = pts.filter((p) => p.v < 0);
+    const keep = pos.length >= neg.length ? pos : neg;
+    if (keep.length < 12) return null;
+    found += keep.length;
+    const ln = fitLineRobust(keep.map((p) => [p.x, p.y]));
+    if (!ln) return null;
+    lines.push(ln);
+  }
+  if (found < total * 0.55) return null;
+  const out = [];
+  for (let i = 0; i < 4; i++) {
+    const L1 = lines[(i + 3) % 4], L2 = lines[i];
+    const X = lineIntersect(L1.p, L1.d, L2.p, L2.d);
+    if (!X) return null;
+    out.push(X);
+  }
+  // biztonság: a finomítás nem mozdíthat nagyot
+  const diag = Math.hypot(w, h);
+  for (let i = 0; i < 4; i++) if (Math.hypot(out[i][0] - q[i][0], out[i][1] - q[i][1]) > Math.max(reach * 1.6, diag * 0.012)) return null;
+  return out;
+}
+
 function growQuad(q, m) {
   const lines = [];
   for (let i = 0; i < 4; i++) {
@@ -721,6 +952,7 @@ function detectImage(img, opts) {
   P.grad = gradients(P);
   const cands = [];
   regionCandidates(P, cands);
+  edgeCandidates(P, cands);
   const houghStart = cands.length;
   houghCandidates(P, cands);
 
@@ -745,7 +977,7 @@ function detectImage(img, opts) {
     const rev = evaluateQuad(P, rq);
     if (rev) pool.push({ q: rq, src: s.src + '+refined', ev: rev });
   }
-  if (!pool.length) return { quad: null, confidence: 0, level: 'none', candidates: scored.length };
+  if (!pool.length) return { quad: null, confidence: 0, level: 'none', candidates: scored.length, debug: opts && opts.debug ? { pool, scored, cands } : undefined };
 
   // Kiválasztás: a legjobb minőség; de ha egy másik jelölt szinte ugyanolyan jó és KÜLSŐBB (a
   // legjobbat tartalmazza), azt választjuk - így a papíron belüli élek (szövegsor, árnyékhatár)
@@ -770,7 +1002,7 @@ function detectImage(img, opts) {
 
   const ev = best.ev;
   // Két, egymástól független módszer (vonalkeresés és területfoltozás) ugyanazt a négyszöget találta-e?
-  const fam = (src) => (src.indexOf('hough') === 0 ? 'h' : 'r');
+  const fam = (src) => (src.indexOf('hough') === 0 ? 'h' : src.indexOf('edge') === 0 ? 'e' : 'r');
   const diag = Math.hypot(P.w, P.h);
   const near = (a, b) => {
     for (let sh = 0; sh < 4; sh++) {
@@ -780,28 +1012,40 @@ function detectImage(img, opts) {
     }
     return false;
   };
-  let agree = false;
+  const fams = new Set([fam(best.src)]);
   for (const c of scored.concat(pool)) {
-    if (fam(c.src) !== fam(best.src) && c.ev.score >= AGREE_SCORE && near(c.q, best.q)) { agree = true; break; }
+    if (c.ev.score >= AGREE_SCORE && near(c.q, best.q)) fams.add(fam(c.src));
   }
+  const agree = fams.size >= 2;
   ev.agree = agree;
-  if (ev.score < LOW.score) return { quad: null, confidence: ev.score, level: 'none', info: ev, candidates: scored.length };
+  ev.families = fams.size;
+  if (ev.score < LOW.score) return { quad: null, confidence: ev.score, level: 'none', info: ev, candidates: scored.length, debug: opts && opts.debug ? { pool, scored, cands } : undefined };
   const flags = [];
   if (ev.score < HIGH.score) flags.push('score');
   if (ev.supMin < HIGH.supMin) flags.push('side');
-  if (ev.ringOut > 0.3) flags.push('ring');
+  if (ev.ringOut > 0.3 && !ev.whiteDesk) flags.push('ring');
   if (ev.over > 0.012) flags.push('frame');
   if (ev.area > 0.97) flags.push('full');
   if (REQUIRE_AGREE && !agree) flags.push('agree');
   const level = flags.length === 0 ? 'high' : 'low';
 
-  // biztonsági ráhagyás kifelé (a lap méretéhez igazítva), hogy a szöveg / sarok ne csonkuljon
-  const margin = 1.0 + 0.004 * Math.sqrt(polyArea(best.q));
-  const grown = growQuad(best.q, margin);
-  const ordered = orderCorners(grown);
-  const quad = ordered.map((p) => ({ x: clamp(p[0] / (P.w - 1), 0, 1), y: clamp(p[1] / (P.h - 1), 0, 1) }));
-  const out = { quad, confidence: ev.score, level, flags, info: ev, source: best.src, candidates: scored.length };
-  if (opts && opts.debug) out.debug = { pool, scored };
+  // képpont alatti élillesztés; ha sikerül, elég kisebb ráhagyás
+  let base = best.q, refined = false;
+  if (img.data && img.width === P.w && img.height === P.h) {
+    const fin = refineEdges(makeSampler(img.data, img.width, img.height, 4), P.w, P.h, best.q, 4);
+    if (fin) {
+      const fev = evaluateQuad(P, fin);
+      if (fev && fev.score >= ev.score - 0.08) { base = fin; refined = true; }
+    }
+  }
+  ev.refined = refined;
+  // biztonsági ráhagyás kifelé, hogy a szöveg / sarok ne csonkuljon
+  const margin = refined ? 1.2 : 1.0 + 0.004 * Math.sqrt(polyArea(best.q));
+  const norm = (pts) => orderCorners(pts).map((p) => ({ x: clamp(p[0] / (P.w - 1), 0, 1), y: clamp(p[1] / (P.h - 1), 0, 1) }));
+  const quad = norm(growQuad(base, margin));
+  const edgeQuad = norm(base);
+  const out = { quad, edgeQuad, confidence: ev.score, level, flags, info: ev, source: best.src, candidates: scored.length };
+  if (opts && opts.debug) out.debug = { pool, scored, cands };
   return out;
 }
 
@@ -823,7 +1067,32 @@ function detect(canvas) {
   const ctx = fin.getContext('2d', { willReadFrequently: true });
   ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(cur, 0, 0, w, h);
-  return detectImage(ctx.getImageData(0, 0, w, h));
+  const r = detectImage(ctx.getImageData(0, 0, w, h));
+  try { refineHighRes(canvas, r); } catch (e) { /* marad a kisebb felbontású eredmény */ }
+  return r;
+}
+
+/* A talált éleket a nagy felbontású képen is pontosítjuk (pontosabb vágás, kisebb ráhagyás). */
+const HIRES_MAX = 1800;
+function refineHighRes(canvas, r) {
+  if (!r || !r.edgeQuad) return;
+  const s = Math.min(1, HIRES_MAX / Math.max(canvas.width, canvas.height));
+  const W = Math.round(canvas.width * s), H = Math.round(canvas.height * s);
+  if (Math.max(W, H) <= WORK_MAX * 1.2) return;
+  const c = document.createElement('canvas');
+  c.width = W; c.height = H;
+  const x = c.getContext('2d', { willReadFrequently: true });
+  x.imageSmoothingQuality = 'high';
+  x.drawImage(canvas, 0, 0, W, H);
+  const data = x.getImageData(0, 0, W, H).data;
+  const ratio = Math.max(W, H) / WORK_MAX;
+  const q = ensureClockwise(r.edgeQuad.map((p) => [p.x * (W - 1), p.y * (H - 1)]));
+  const fin = refineEdges(makeSampler(data, W, H, 4), W, H, q, Math.max(4, Math.round(3 * ratio)));
+  if (!fin) return;
+  const norm = (pts) => orderCorners(pts).map((p) => ({ x: clamp(p[0] / (W - 1), 0, 1), y: clamp(p[1] / (H - 1), 0, 1) }));
+  r.edgeQuad = norm(fin);
+  r.quad = norm(growQuad(fin, 1.2 * ratio));
+  r.hires = true;
 }
 
 // csak a teszteléshez
@@ -834,5 +1103,10 @@ const _test = {
   evaluateQuad
 };
 
-return { detect, detectImage, HIGH, LOW, _test, setRequireAgree(v) { REQUIRE_AGREE = !!v; } };
+return {
+  detect, detectImage, HIGH, LOW, _test,
+  setRequireAgree(v) { REQUIRE_AGREE = !!v; },
+  // a kézi vágás élre tapadásához
+  geom: { refineEdges, makeSampler, growQuad, ensureClockwise, orderCorners }
+};
 });
