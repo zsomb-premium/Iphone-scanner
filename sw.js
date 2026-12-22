@@ -1,7 +1,7 @@
 // Offline működés. Minden verzió egyben, a saját tárolójába töltődik le, így régi és új fájl sosem keveredik.
 // Módosítás után a verziószámot növelni kell, ettől frissül az app a telefonon.
 const PREFIX = 'szkenner-';
-const CACHE = PREFIX + 'v7';
+const CACHE = PREFIX + 'v8';
 const ASSETS = [
   './',
   './index.html',
