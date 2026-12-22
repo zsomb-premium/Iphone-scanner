@@ -1,5 +1,7 @@
-// Offline működés: az app fájljait eltároljuk, és a háttérben frissítjük.
-const CACHE = 'szkenner-v7';
+// Offline működés. Minden verzió egyben, a saját tárolójába töltődik le, így régi és új fájl sosem keveredik.
+// Módosítás után a verziószámot növelni kell, ettől frissül az app a telefonon.
+const PREFIX = 'szkenner-';
+const CACHE = PREFIX + 'v7';
 const ASSETS = [
   './',
   './index.html',
@@ -9,6 +11,8 @@ const ASSETS = [
   './docdetect.js',
   './live.js',
   './livework.js',
+  './enhance.js',
+  './enhancework.js',
   './manifest.webmanifest',
   './icons/icon-192.png',
   './icons/icon-512.png',
@@ -16,13 +20,18 @@ const ASSETS = [
 ];
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)).then(() => self.skipWaiting()));
+  event.waitUntil(
+    caches.open(CACHE)
+      .then((c) => c.addAll(ASSETS.map((u) => new Request(u, { cache: 'reload' }))))
+      .then(() => self.skipWaiting())
+  );
 });
 
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
+      // csak a saját régi verzióinkat töröljük (ugyanazon a címen más oldalad is lehet)
+      .then((keys) => Promise.all(keys.filter((k) => k.startsWith(PREFIX) && k !== CACHE).map((k) => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });
@@ -31,15 +40,6 @@ self.addEventListener('fetch', (event) => {
   const req = event.request;
   if (req.method !== 'GET' || new URL(req.url).origin !== self.location.origin) return;
   event.respondWith(
-    caches.open(CACHE).then(async (cache) => {
-      const cached = await cache.match(req, { ignoreSearch: true });
-      const network = fetch(req)
-        .then((res) => {
-          if (res && res.ok) cache.put(req, res.clone());
-          return res;
-        })
-        .catch(() => cached);
-      return cached || network;
-    })
+    caches.open(CACHE).then(async (cache) => (await cache.match(req, { ignoreSearch: true })) || fetch(req))
   );
 });

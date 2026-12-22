@@ -38,11 +38,21 @@
 
   function ensureWorker() {
     if (worker || workerFailed) return;
+    const fail = () => {
+      clearTimeout(timer);
+      if (worker) worker.terminate();
+      workerFailed = true; worker = null; workerBusy = false;
+    };
+    const timer = setTimeout(fail, 6000);     // ha a háttérszál el sem indul, a fő szálon keresünk
     try {
       worker = new Worker('livework.js');
-      worker.onmessage = (e) => { workerBusy = false; onResult(e.data); };
-      worker.onerror = () => { workerFailed = true; worker = null; workerBusy = false; };
-    } catch (e) { workerFailed = true; worker = null; }
+      worker.onmessage = (e) => {
+        if (e.data.ready) { clearTimeout(timer); return; }
+        workerBusy = false;
+        onResult(e.data);
+      };
+      worker.onerror = fail;
+    } catch (e) { fail(); }
   }
 
   function start(o) {

@@ -2,6 +2,9 @@
 <html lang="hu">
 <head>
 <meta charset="utf-8">
+<!-- Biztonság: csak az app saját fájljai futhatnak, és a lap semmilyen külső címmel nem kommunikálhat. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob: mediastream:; worker-src 'self'; child-src 'self'; manifest-src 'self'; connect-src 'self'; font-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <meta name="theme-color" content="#080d1a">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -17,7 +20,7 @@
 <body>
 
 <!-- Közös színátmenet a láng ikonhoz -->
-<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+<svg class="defs" width="0" height="0" aria-hidden="true">
   <defs>
     <linearGradient id="flameGrad" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0" stop-color="#ffd54a"/>
@@ -38,6 +41,17 @@
   </header>
 
   <main class="scroll home">
+    <section id="draft-card" class="draft-card" hidden>
+      <div class="draft-top">
+        <div id="draft-thumb" class="draft-thumb"></div>
+        <div class="draft-text"><b data-i18n="draft.title">Félbehagyott szkennelés</b><span id="draft-sub"></span></div>
+      </div>
+      <div class="row">
+        <button id="draft-discard" class="btn small ghost"><i class="ic" data-icon="trash"></i><span data-i18n="discard">Elvetés</span></button>
+        <button id="draft-resume" class="btn small primary"><i class="ic" data-icon="plus"></i><span data-i18n="draft.resume">Folytatás</span></button>
+      </div>
+    </section>
+
     <section id="streak-card" class="streak-card">
       <div class="streak-top">
         <i class="ic flame" data-icon="flame"></i>
@@ -49,7 +63,7 @@
       <div id="week" class="week"></div>
     </section>
 
-    <section class="stats">
+    <section id="stats" class="stats">
       <div class="stat"><b id="stat-docs">0</b><span data-i18n="home.stat.docs">dokumentum</span></div>
       <div class="stat"><b id="stat-pages">0</b><span data-i18n="home.stat.pages">oldal</span></div>
       <div id="stat-best-wrap" class="stat"><b id="stat-best">1</b><span data-i18n="home.stat.best">leghosszabb sorozat</span></div>
@@ -62,7 +76,7 @@
       <button data-format="png" role="radio">PNG</button>
     </div>
 
-    <h3 class="sec-title" data-i18n="home.recent">Legutóbbi szkennelések</h3>
+    <h3 id="history-title" class="sec-title" data-i18n="home.recent">Legutóbbi szkennelések</h3>
     <div id="history"></div>
     <div id="history-empty" class="empty" hidden>
       <i class="ic" data-icon="file"></i>
@@ -81,7 +95,7 @@
   <header class="topbar grid">
     <div class="l"><button id="btn-scan-back" class="back"><i class="ic" data-icon="chevron-left"></i><span data-i18n="back">Vissza</span></button></div>
     <div id="scan-title" class="title pill">1. oldal</div>
-    <div class="r"></div>
+    <div class="r"><button id="btn-scan-done" class="chip primary" hidden><i class="ic" data-icon="check"></i><span data-i18n="review.finish">Befejezés</span></button></div>
   </header>
   <div class="camera-wrap">
     <video id="video" playsinline muted autoplay></video>
@@ -97,11 +111,11 @@
   </div>
   <footer class="shutter-bar">
     <div class="side">
-      <div id="last-thumb" class="last-thumb" hidden><img alt=""><span id="last-badge" class="badge">1</span></div>
+      <button id="last-thumb" class="last-thumb" aria-label="Befejezés" data-i18n-attr="aria-label:review.finish" hidden><img alt=""><span id="last-badge" class="badge">1</span></button>
     </div>
     <button id="btn-shutter" class="shutter" aria-label="Beolvasás" data-i18n-attr="aria-label:scan.shutter"></button>
     <div class="side">
-      <label for="file-input" class="icon-btn" title="Kép választása a telefonról" data-i18n-attr="title:scan.choose"><i class="ic" data-icon="image"></i></label>
+      <label id="gallery-btn" for="file-input" class="icon-btn" title="Kép választása a telefonról" data-i18n-attr="title:scan.choose"><i class="ic" data-icon="image"></i></label>
     </div>
   </footer>
   <input id="file-input" class="sr-only" type="file" accept="image/*">
@@ -114,7 +128,16 @@
     <div id="review-title" class="title pill">1. oldal</div>
     <div class="r"><button id="btn-crop" class="chip"><i class="ic" data-icon="crop"></i><span data-i18n="review.crop">Vágás</span></button></div>
   </header>
-  <div class="preview"><canvas id="review-canvas"></canvas></div>
+  <div class="preview">
+    <canvas id="review-canvas"></canvas>
+    <div id="review-busy" class="overlay" hidden><div class="spinner"></div><p data-i18n="scan.busy">Feldolgozás…</p></div>
+  </div>
+  <div id="looks" class="looks" role="radiogroup" aria-label="Kinézet" data-i18n-attr="aria-label:look.title" hidden>
+    <button data-look="color" role="radio" data-i18n="look.color">Színes</button>
+    <button data-look="gray" role="radio" data-i18n="look.gray">Szürke</button>
+    <button data-look="bw" role="radio" data-i18n="look.bw">Fekete-fehér</button>
+    <button data-look="original" role="radio" data-i18n="look.original">Eredeti</button>
+  </div>
   <footer class="actions">
     <button id="btn-retry" class="btn orange wide"><i class="ic" data-icon="rotate"></i><span data-i18n="review.rescan">Újra</span></button>
     <p id="shake-hint" class="muted center small-text"></p>
@@ -165,16 +188,47 @@
     <div class="title" data-i18n="finish.title">Befejezés</div>
     <div class="r"><button id="finish-discard" class="chip danger"><i class="ic" data-icon="trash"></i><span data-i18n="discard">Elvetés</span></button></div>
   </header>
-  <main class="finish">
-    <div class="done-badge"><i class="ic" data-icon="check"></i></div>
-    <h2 data-i18n="finish.done">Kész!</h2>
-    <p id="finish-sub" class="muted"></p>
+  <main id="finish-main" class="finish scroll">
+    <div class="finish-head">
+      <div class="done-badge"><i class="ic" data-icon="check"></i></div>
+      <div><h2 data-i18n="finish.done">Kész!</h2><p id="finish-sub" class="muted"></p></div>
+    </div>
+    <div id="name-row" class="name-row">
+      <label for="doc-name" data-i18n="name.label">Fájlnév</label>
+      <div class="name-field">
+        <input id="doc-name" type="text" maxlength="80" autocomplete="off" autocorrect="off" autocapitalize="sentences" spellcheck="false" enterkeyhint="done">
+        <span id="name-ext">.pdf</span>
+      </div>
+    </div>
     <div id="thumbs" class="thumbs"></div>
+    <div id="pages" class="pages"></div>
+    <p id="pages-hint" class="muted center small-text" data-i18n="pages.hint">Koppints egy oldalra a szerkesztéshez, hosszan nyomva áthelyezheted.</p>
     <p id="finish-status" class="muted center small-text"></p>
   </main>
   <footer class="actions">
     <button id="btn-save" class="btn blue wide" disabled><i class="ic" data-icon="download"></i><span data-i18n="finish.save">Mentés a telefonra</span></button>
     <button id="btn-share" class="btn green wide" disabled><i class="ic" data-icon="share"></i><span data-i18n="finish.share">Megosztás</span></button>
+  </footer>
+</section>
+
+<!-- ============ EGY OLDAL SZERKESZTÉSE ============ -->
+<section id="view-page" class="view dark" hidden>
+  <header class="topbar grid">
+    <div class="l"><button id="page-back" class="back"><i class="ic" data-icon="chevron-left"></i><span data-i18n="back">Vissza</span></button></div>
+    <div id="page-title" class="title pill">1 / 1</div>
+    <div class="r"><button id="page-delete" class="chip danger"><i class="ic" data-icon="trash"></i><span data-i18n="delete">Törlés</span></button></div>
+  </header>
+  <div class="preview"><canvas id="page-canvas"></canvas></div>
+  <footer class="actions">
+    <div class="row">
+      <button id="page-left" class="btn small"><i class="ic" data-icon="rotate"></i><span data-i18n="page.left">Forgatás balra</span></button>
+      <button id="page-right" class="btn small"><i class="ic" data-icon="rotate-cw"></i><span data-i18n="page.right">Forgatás jobbra</span></button>
+    </div>
+    <div class="row">
+      <button id="page-earlier" class="btn small"><i class="ic" data-icon="chevron-left"></i><span data-i18n="page.earlier">Előrébb</span></button>
+      <button id="page-later" class="btn small"><span data-i18n="page.later">Hátrébb</span><i class="ic" data-icon="chevron-right"></i></button>
+    </div>
+    <button id="page-retake" class="btn orange wide"><i class="ic" data-icon="camera"></i><span data-i18n="page.again">Újrafotózás</span></button>
   </footer>
 </section>
 
@@ -217,16 +271,23 @@
       <label class="opt"><span class="opt-main"><b>PNG</b><em data-i18n="set.fmt.png">oldalanként egy kép, veszteségmentes</em></span><input type="radio" name="format" value="png"><i class="ic tick" data-icon="check"></i></label>
     </div>
 
-    <h3 class="sec-title" data-i18n="set.features">Funkciók</h3>
+    <h3 class="sec-title" data-i18n="set.sec.camera">Kamera</h3>
     <div class="card list">
-      <label class="opt"><span class="opt-main"><b data-i18n="set.shake">Rázás = Újra gomb</b><em data-i18n="set.shake.sub">a telefon megrázása újra beolvassa az oldalt</em></span><input type="checkbox" id="set-shake" class="switch"></label>
-      <label class="opt"><span class="opt-main"><b data-i18n="set.autocrop">Automatikus körbevágás</b><em data-i18n="set.autocrop.sub">csak akkor vág, ha biztos benne, különben kézi igazítás</em></span><input type="checkbox" id="set-autocrop" class="switch"></label>
       <label class="opt"><span class="opt-main"><b data-i18n="set.live">Élő keret a kamerában</b><em data-i18n="set.live.sub">már fotózás előtt mutatja, hol találta a lapot, és tippeket ad</em></span><input type="checkbox" id="set-live" class="switch"></label>
       <label class="opt"><span class="opt-main"><b data-i18n="set.autoshoot">Automatikus fotózás</b><em data-i18n="set.autoshoot.sub">magától fotóz, ha a lap biztosan és mozdulatlanul látszik</em></span><input type="checkbox" id="set-autoshoot" class="switch"></label>
-      <label class="opt"><span class="opt-main"><b data-i18n="set.streak">Napi sorozat</b><em data-i18n="set.streak.sub">tűz ikon és heti nézet a főoldalon</em></span><input type="checkbox" id="set-streak" class="switch"></label>
-      <label class="opt"><span class="opt-main"><b data-i18n="set.history">Előzmények megőrzése</b><em data-i18n="set.history.sub">a legutóbbi 10 dokumentum a telefonon marad</em></span><input type="checkbox" id="set-history" class="switch"></label>
+      <label class="opt"><span class="opt-main"><b data-i18n="set.shake">Rázás = Újra gomb</b><em data-i18n="set.shake.sub">a telefon megrázása újra beolvassa az oldalt</em></span><input type="checkbox" id="set-shake" class="switch"></label>
+      <label class="opt"><span class="opt-main"><b data-i18n="set.gallery">Kép a galériából</b><em data-i18n="set.gallery.sub">meglévő fotót is be lehet olvasni a kamera helyett</em></span><input type="checkbox" id="set-gallery" class="switch"></label>
     </div>
-    <details class="card info" id="autocrop-info" open>
+    <p id="shake-status" class="muted small-text pad"></p>
+
+    <h3 class="sec-title" data-i18n="set.sec.image">Vágás és kép</h3>
+    <div class="card list">
+      <label class="opt"><span class="opt-main"><b data-i18n="set.autocrop">Automatikus körbevágás</b><em data-i18n="set.autocrop.sub">csak akkor vág, ha biztos benne, különben kézi igazítás</em></span><input type="checkbox" id="set-autocrop" class="switch"></label>
+      <label class="opt"><span class="opt-main"><b data-i18n="set.manualcrop">Kézi vágás</b><em data-i18n="set.manualcrop.sub">a Vágás gomb, és kézi igazítás, ha az automatika nem biztos</em></span><input type="checkbox" id="set-manualcrop" class="switch"></label>
+      <label class="opt"><span class="opt-main"><b data-i18n="set.loupe">Nagyító és tapadás</b><em data-i18n="set.loupe.sub">kézi vágásnál nagyít, és a sarkot a lap széléhez igazítja</em></span><input type="checkbox" id="set-loupe" class="switch"></label>
+      <label class="opt"><span class="opt-main"><b data-i18n="set.enhance">Képjavítás</b><em data-i18n="set.enhance.sub">fehér papír, árnyék nélkül; oldalanként választható kinézet</em></span><input type="checkbox" id="set-enhance" class="switch"></label>
+    </div>
+    <details class="card info" id="autocrop-info">
       <summary><i class="ic" data-icon="zap"></i><span data-i18n="info.title">Mikor vág automatikusan?</span></summary>
       <div class="info-body">
         <p data-i18n-html="info.intro"></p>
@@ -254,14 +315,38 @@
         <p class="muted small-text" data-i18n="info.note"></p>
       </div>
     </details>
-    <p id="shake-status" class="muted small-text pad"></p>
-    <p class="muted small-text pad" data-i18n="set.manualNote">A kézi vágásjavítás kikapcsolt automatikus vágásnál is elérhető a beolvasás után.</p>
 
-    <h3 class="sec-title" data-i18n="set.data">Adatok</h3>
+    <h3 class="sec-title" data-i18n="set.sec.pages">Oldalak és mentés</h3>
+    <div class="card list">
+      <label class="opt"><span class="opt-main"><b data-i18n="set.organize">Oldalak rendezése</b><em data-i18n="set.organize.sub">forgatás, sorrend, törlés és újrafotózás a mentés előtt</em></span><input type="checkbox" id="set-organize" class="switch"></label>
+      <label class="opt"><span class="opt-main"><b data-i18n="set.naming">Saját fájlnév</b><em data-i18n="set.naming.sub">a Befejezésnél te adhatsz nevet a fájlnak</em></span><input type="checkbox" id="set-naming" class="switch"></label>
+      <label class="opt"><span class="opt-main"><b data-i18n="set.draft">Félbehagyott szkennelés mentése</b><em data-i18n="set.draft.sub">ha bezárul az app, folytathatod; 7 nap után törlődik</em></span><input type="checkbox" id="set-draft" class="switch"></label>
+      <label class="opt"><span class="opt-main"><b data-i18n="set.history">Előzmények megőrzése</b><em data-i18n="set.history.sub">a legutóbbi 10 dokumentum a telefonon marad</em></span><input type="checkbox" id="set-history" class="switch"></label>
+    </div>
+
+    <h3 class="sec-title" data-i18n="set.sec.home">Főoldal</h3>
+    <div class="card list">
+      <label class="opt"><span class="opt-main"><b data-i18n="set.streak">Napi sorozat</b><em data-i18n="set.streak.sub">tűz ikon és heti nézet a főoldalon</em></span><input type="checkbox" id="set-streak" class="switch"></label>
+      <label class="opt"><span class="opt-main"><b data-i18n="set.stats">Statisztika</b><em data-i18n="set.stats.sub">beolvasott dokumentumok és oldalak száma</em></span><input type="checkbox" id="set-stats" class="switch"></label>
+    </div>
+
+    <h3 class="sec-title" data-i18n="set.data">Adatok és biztonság</h3>
+    <details class="card info" id="privacy-info">
+      <summary><i class="ic" data-icon="lock"></i><span data-i18n="priv.title">Mi történik a dokumentumaimmal?</span></summary>
+      <div class="info-body">
+        <ul>
+          <li data-i18n-html="priv.1"></li>
+          <li data-i18n-html="priv.2"></li>
+          <li data-i18n-html="priv.3"></li>
+          <li data-i18n-html="priv.4"></li>
+          <li data-i18n-html="priv.5"></li>
+        </ul>
+      </div>
+    </details>
     <div class="card list">
       <button id="btn-clear-history" class="opt row-btn danger-text"><span class="opt-main"><b data-i18n="set.clear">Előzmények törlése</b><em data-i18n="set.clear.sub">csak az alkalmazásból törli, a mentett fájlokat nem</em></span></button>
     </div>
-    <p class="muted small-text center pad" data-i18n="set.footer">Szkenner · a beolvasott oldalak nem hagyják el a telefont.</p>
+    <p class="muted small-text center pad" data-i18n="set.footer">Szkenner · az app semmit nem tölt fel az internetre.</p>
   </main>
 </section>
 
@@ -270,7 +355,7 @@
   <div class="sheet" role="alertdialog" aria-modal="true">
     <h3 id="dlg-title"></h3>
     <p id="dlg-text"></p>
-    <button id="dlg-ok" class="btn wide"></button>
+    <div id="dlg-buttons" class="dlg-buttons"></div>
     <button id="dlg-cancel" class="btn wide ghost" data-i18n="cancel">Mégse</button>
   </div>
 </div>
@@ -280,6 +365,7 @@
 <script src="i18n.js"></script>
 <script src="docdetect.js"></script>
 <script src="live.js"></script>
+<script src="enhance.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

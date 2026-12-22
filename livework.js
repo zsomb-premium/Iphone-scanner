@@ -26,3 +26,4 @@ self.onmessage = (e) => {
   }
   self.postMessage(res);
 };
+self.postMessage({ ready: true });

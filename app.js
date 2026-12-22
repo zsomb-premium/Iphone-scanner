@@ -19,6 +19,10 @@ const ICONS = {
   check: '<polyline points="20 6 9 17 4 12"/>',
   plus: '<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>',
   rotate: '<polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/>',
+  'rotate-cw': '<polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>',
+  camera: '<path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/>',
+  x: '<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>',
+  lock: '<rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
   trash: '<polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/>',
   share: '<path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/>',
   download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>',
@@ -63,10 +67,30 @@ const store = {
 };
 
 // Minden funkció alapból be van kapcsolva, a formátum PDF.
-const settings = Object.assign(
-  { format: 'pdf', shake: true, autoCrop: true, liveFrame: true, autoShoot: true, streak: true, history: true, lang: I18N.detect() },
-  store.get('szk.settings', {})
-);
+const LOOKS = ['color', 'gray', 'bw', 'original'];
+const DEFAULTS = {
+  format: 'pdf', lang: I18N.detect(), look: 'color',
+  // kamera
+  liveFrame: true, autoShoot: true, gallery: true, shake: true,
+  // vágás és kép
+  autoCrop: true, manualCrop: true, loupe: true, enhance: true,
+  // oldalak és mentés
+  organize: true, naming: true, draft: true, history: true,
+  // főoldal
+  streak: true, stats: true
+};
+
+// A tárolt beállításokból csak az ismert, helyes típusú értékeket vesszük át.
+function loadSettings() {
+  const raw = store.get('szk.settings', null) || {};
+  const out = { ...DEFAULTS };
+  for (const k of Object.keys(DEFAULTS)) if (typeof raw[k] === typeof DEFAULTS[k]) out[k] = raw[k];
+  if (!Object.prototype.hasOwnProperty.call(FORMAT_NAMES, out.format)) out.format = DEFAULTS.format;
+  if (!LOOKS.includes(out.look)) out.look = DEFAULTS.look;
+  if (!I18N.languages.includes(out.lang)) out.lang = DEFAULTS.lang;
+  return out;
+}
+const settings = loadSettings();
 I18N.setLang(settings.lang);
 const t = I18N.t;
 const saveSettings = () => store.set('szk.settings', settings);
@@ -82,13 +106,14 @@ function dayNumber(date = new Date()) {
 }
 
 function registerOpen() {
+  if (!settings.streak) return;           // kikapcsolva semmit nem jegyez fel
   const today = dayNumber();
   const st = store.get('szk.streak', { count: 0, last: null, best: 0 });
   let days = store.get('szk.days', null);
   if (!Array.isArray(days)) {
     // Régebbi verzióból átvétel: az összefüggő sorozat napjai mind megnyitott napok voltak.
     days = [];
-    if (st.last !== null) for (let d = st.last - st.count + 1; d <= st.last; d++) days.push(d);
+    if (st.last !== null) for (let d = st.last - Math.min(st.count, 400) + 1; d <= st.last; d++) days.push(d);
   }
 
   if (st.last === null) {
@@ -139,14 +164,28 @@ function openDb() {
   if (!dbPromise) {
     dbPromise = new Promise((resolve, reject) => {
       if (!window.indexedDB) { reject(new Error('Nincs IndexedDB')); return; }
-      const req = indexedDB.open('szkenner', 1);
+      const req = indexedDB.open('szkenner', 2);
+      // Ha a tárhely nem válaszol (vagy egy másik lapon még a régi verzió fut), nem várunk rá örökké.
+      let late = false;
+      const giveUp = () => { late = true; reject(new Error('A tárhely nem válaszol')); };
+      const timer = setTimeout(giveUp, 4000);
+      req.onblocked = giveUp;
       req.onupgradeneeded = () => {
-        req.result.createObjectStore('meta', { keyPath: 'id' });
-        req.result.createObjectStore('files', { keyPath: 'id' });
+        const db = req.result;
+        for (const name of ['meta', 'files', 'draft']) {
+          if (!db.objectStoreNames.contains(name)) db.createObjectStore(name, { keyPath: 'id' });
+        }
       };
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => reject(req.error);
+      req.onsuccess = () => {
+        const db = req.result;
+        clearTimeout(timer);
+        if (late) { db.close(); return; }
+        db.onversionchange = () => { db.close(); dbPromise = null; };   // másik lapon újabb verzió nyílt
+        resolve(db);
+      };
+      req.onerror = () => { clearTimeout(timer); reject(req.error); };
     });
+    dbPromise.catch(() => { dbPromise = null; });
   }
   return dbPromise;
 }
@@ -194,23 +233,29 @@ const history = {
 };
 
 // Sikeres mentés / megosztás után: statisztika és (ha be van kapcsolva) előzmény.
-async function recordDocument(files, pageList, format) {
-  const stats = getStats();
-  stats.docs += 1;
-  stats.pages += pageList.length;
-  store.set('szk.stats', stats);
+async function recordDocument(files, pageList, format, name) {
+  if (settings.stats) {
+    const stats = getStats();
+    stats.docs += 1;
+    stats.pages += pageList.length;
+    store.set('szk.stats', stats);
+  }
   if (!settings.history) return;
   try {
+    // nyers bájtként tároljuk: a Blob tárolása a Safariban nem megbízható (privát módban nem is működik)
+    const stored = [];
+    for (const f of files) stored.push({ name: f.name, type: f.type, data: await f.arrayBuffer() });
     await history.add(
       {
         id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
         created: Date.now(),
         pages: pageList.length,
         format,
+        name: name || '',
         thumb: pageList[0].thumb,
         thumbs: pageList.slice(0, 10).map((p) => p.thumb)
       },
-      files.map((f) => ({ name: f.name, type: f.type, blob: f }))
+      stored
     );
   } catch (e) { console.warn('Az előzmény mentése nem sikerült', e); }
 }
@@ -227,24 +272,160 @@ function formatSize(bytes) {
   return (I18N.getLang() === 'hu' ? mb.replace('.', ',') : mb) + ' MB';
 }
 
+// Elem létrehozása szöveggel (HTML-beszúrás nélkül: a felhasználói név sosem kerülhet HTML-ként a lapra).
+function make(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+function makeIcon(name) {
+  const i = make('i', 'ic');
+  i.dataset.icon = name;
+  i.innerHTML = iconSvg(name);
+  return i;
+}
+function makeThumb(src) {
+  const img = make('img');
+  img.alt = '';
+  if (typeof src === 'string' && src.startsWith('data:image/')) img.src = src;
+  return img;
+}
+const pagesText = (n) => `${n} ${t('count.pages', { n })}`;
+const formatName = (f) => FORMAT_NAMES[f] || String(f).toUpperCase();
+
+let historyToken = 0;
 async function renderHistory() {
   const list = $('#history');
+  const token = ++historyToken;
   let items = [];
   try { items = settings.history ? await history.list() : []; } catch (e) { items = []; }
-  list.innerHTML = '';
-  $('#history-empty').hidden = items.length > 0;
+  if (token !== historyToken) return;
+  list.textContent = '';
+  $('#history-title').hidden = !settings.history;
+  $('#history-empty').hidden = !settings.history || items.length > 0;
   items.forEach((m) => {
-    const b = document.createElement('button');
-    b.className = 'hist';
-    b.innerHTML =
-      `<img src="${m.thumb}" alt="">` +
-      `<div class="hist-text"><div class="hist-title">${formatDate(m.created)}</div>` +
-      `<div class="hist-sub">${m.pages} ${t('count.pages', { n: m.pages })} · ${FORMAT_NAMES[m.format] || m.format.toUpperCase()}</div></div>` +
-      `<i class="ic" data-icon="chevron-right"></i>`;
+    const b = make('button', 'hist');
+    const text = make('div', 'hist-text');
+    text.append(
+      make('div', 'hist-title', m.name || formatDate(m.created)),
+      make('div', 'hist-sub', `${m.name ? formatDate(m.created) + ' · ' : ''}${pagesText(m.pages)} · ${formatName(m.format)}`)
+    );
+    b.append(makeThumb(m.thumb), text, makeIcon('chevron-right'));
     b.addEventListener('click', () => openDoc(m.id));
     list.append(b);
   });
-  hydrateIcons(list);
+}
+
+/* ------------------------------------------------------------------ */
+/* Félbehagyott szkennelés: minden elfogadott oldal azonnal a telefonra */
+/* kerül, így akkor sem vész el, ha közben bezárul az app.             */
+/* ------------------------------------------------------------------ */
+const DRAFT_DAYS = 7;          // ennyi nap után magától törlődik
+const draft = {
+  queue: Promise.resolve(),
+  warned: false,
+  closing: false,
+
+  // sorban hajtjuk végre, hogy a lépések ne előzzék meg egymást
+  run(job) {
+    const p = this.queue.then(job);
+    this.queue = p.catch((e) => {
+      console.warn('A félbehagyott szkennelés mentése nem sikerült', e);
+      if (!this.warned) { this.warned = true; toast(t('draft.fail'), 5000); }
+    });
+    return p;
+  },
+
+  // egy oldal és a sorrend mentése (page nélkül csak a sorrend és a név)
+  save(page) {
+    if (!settings.draft) return;
+    const rec = page && { id: 'p:' + page.id, w: page.w, h: page.h, rot: page.rot, look: page.look, thumb0: page.thumb0 };
+    const head = { id: 'session', created: session.created, updated: Date.now(), name: session.name, order: pages.map((p) => p.id), thumb: pages[0] ? pages[0].thumb : '' };
+    return this.run(async () => {
+      if (rec) rec.data = await page.blob.arrayBuffer();
+      const db = await openDb();
+      const tx = db.transaction('draft', 'readwrite'), st = tx.objectStore('draft');
+      if (rec) st.put(rec);
+      st.put(head);
+      await txDone(tx);
+    }).catch(() => {});
+  },
+
+  drop(id) {
+    if (!settings.draft) return;
+    this.run(async () => {
+      const db = await openDb();
+      const tx = db.transaction('draft', 'readwrite');
+      tx.objectStore('draft').delete('p:' + id);
+      await txDone(tx);
+    }).catch(() => {});
+    this.save();
+  },
+
+  clear() {
+    return this.run(async () => {
+      const db = await openDb();
+      const tx = db.transaction('draft', 'readwrite');
+      tx.objectStore('draft').clear();
+      await txDone(tx);
+    }).catch(() => {});
+  },
+
+  // egy elkészült dokumentum piszkozatának törlése (az időközben elkezdett új szkennelést nem bántja)
+  forget(created, ids) {
+    return this.run(async () => {
+      const db = await openDb();
+      const tx = db.transaction('draft', 'readwrite'), st = tx.objectStore('draft');
+      const done = txDone(tx);
+      for (const id of ids) st.delete('p:' + id);
+      const head = await idbReq(st.get('session'));
+      if (head && head.created === created) st.delete('session');
+      await done;
+    }).catch(() => {});
+  },
+
+  // van-e folytatható szkennelés? (a lejárt, üres vagy gazdátlan piszkozatot törli)
+  async peek() {
+    if (this.closing) return null;
+    try {
+      await this.queue;
+      const db = await openDb();
+      const st = db.transaction('draft').objectStore('draft');
+      const [head, count] = await Promise.all([idbReq(st.get('session')), idbReq(st.count())]);
+      if (!head) { if (count) await this.clear(); return null; }
+      const old = Date.now() - head.updated > DRAFT_DAYS * 86400000;
+      if (!settings.draft || old || !Array.isArray(head.order) || !head.order.length) { await this.clear(); return null; }
+      return head;
+    } catch (e) { return null; }
+  },
+
+  async load() {
+    const head = await this.peek();
+    if (!head) return null;
+    const db = await openDb();
+    const list = [];
+    for (const id of head.order) {
+      const r = await idbReq(db.transaction('draft').objectStore('draft').get('p:' + id));
+      if (!r || !r.data) continue;
+      const blob = new Blob([r.data], { type: 'image/jpeg' });
+      const page = { id, blob, w: r.w, h: r.h, rot: r.rot || 0, look: r.look || 'original', thumb0: r.thumb0 };
+      page.thumb = await turnedThumb(page);
+      list.push(page);
+    }
+    return list.length ? { created: head.created, name: head.name || '', pages: list } : null;
+  }
+};
+
+async function renderDraftCard() {
+  const card = $('#draft-card');
+  const head = settings.draft ? await draft.peek() : null;
+  card.hidden = !head;
+  if (!head) return;
+  const box = $('#draft-thumb');
+  box.textContent = '';
+  box.append(makeThumb(head.thumb));
+  $('#draft-sub').textContent = `${pagesText(head.order.length)} · ${formatDate(head.updated)}`;
 }
 
 /* ------------------------------------------------------------------ */
@@ -255,6 +436,7 @@ function show(name) {
   document.querySelectorAll('.view').forEach((v) => { v.hidden = v.id !== 'view-' + name; });
   current = name;
   if (name !== 'scan' && window.Live) window.Live.stop();
+  syncMotion();
 }
 
 let toastTimer = null;
@@ -266,26 +448,34 @@ function toast(text, ms = 3500) {
   toastTimer = setTimeout(() => { el.hidden = true; }, ms);
 }
 
-function ask({ title, text, ok = t('ok'), danger = false }) {
+/* Választóablak. A gombok: { value, label, kind }; a Mégse mindig ott van (null-t ad vissza). */
+function choose({ title, text, buttons, cancel }) {
   return new Promise((resolve) => {
-    const dlg = $('#dialog');
+    const dlg = $('#dialog'), box = $('#dlg-buttons'), no = $('#dlg-cancel');
     $('#dlg-title').textContent = title;
     $('#dlg-text').textContent = text || '';
-    const okBtn = $('#dlg-ok');
-    okBtn.textContent = ok;
-    okBtn.className = 'btn wide' + (danger ? ' danger' : ' primary');
-    dlg.hidden = false;
+    box.textContent = '';
     const finish = (value) => {
       dlg.hidden = true;
-      okBtn.onclick = null;
-      $('#dlg-cancel').onclick = null;
-      dlg.onclick = null;
+      box.textContent = '';
+      no.onclick = null; dlg.onclick = null;
       resolve(value);
     };
-    okBtn.onclick = () => finish(true);
-    $('#dlg-cancel').onclick = () => finish(false);
-    dlg.onclick = (e) => { if (e.target === dlg) finish(false); };
+    buttons.forEach((b, i) => {
+      const e = make('button', 'btn wide ' + (b.kind || 'primary'), b.label);
+      if (i === 0) e.id = 'dlg-ok';
+      e.onclick = () => finish(b.value);
+      box.append(e);
+    });
+    no.textContent = cancel || t('cancel');
+    no.onclick = () => finish(null);
+    dlg.onclick = (e) => { if (e.target === dlg) finish(null); };
+    dlg.hidden = false;
   });
+}
+
+async function ask({ title, text, ok = t('ok'), danger = false, cancel }) {
+  return (await choose({ title, text, cancel, buttons: [{ value: true, label: ok, kind: danger ? 'danger' : 'primary' }] })) === true;
 }
 
 /* ------------------------------------------------------------------ */
@@ -293,6 +483,8 @@ function ask({ title, text, ok = t('ok'), danger = false }) {
 /* ------------------------------------------------------------------ */
 const video = $('#video');
 let stream = null;
+let camPending = null;       // folyamatban lévő kameraindítás (vagy engedélykérés)
+let camWorked = false;       // sikerült-e legutóbb: csak ekkor indítjuk újra magunktól
 
 const cameraLive = () => stream && stream.getVideoTracks().some((t) => t.readyState === 'live');
 
@@ -304,28 +496,51 @@ async function startCamera() {
     return true;
   }
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-    showCamMessage(t('scan.nocamApi'));
+    showCamMessage(t(settings.gallery ? 'scan.nocamApi' : 'scan.nocamApi.short'));
     return false;
   }
+  const mine = camPending || (camPending = navigator.mediaDevices.getUserMedia({
+    video: { facingMode: { ideal: 'environment' }, width: { ideal: 3840 }, height: { ideal: 2160 } },
+    audio: false
+  }));
   try {
-    stream = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: { ideal: 'environment' }, width: { ideal: 3840 }, height: { ideal: 2160 } },
-      audio: false
-    });
-    video.srcObject = stream;
+    const got = await mine;
+    if (camPending !== mine && stream !== got) {
+      // közben kiléptél: a kamera nem maradhat bekapcsolva
+      got.getTracks().forEach((t) => t.stop());
+      return false;
+    }
+    camPending = null;
+    camWorked = true;
+    stream = got;
+    if (video.srcObject !== stream) video.srcObject = stream;
     await video.play().catch(() => {});
     return true;
   } catch (e) {
+    if (camPending !== mine) return false;
+    camPending = null;
+    camWorked = false;
     stream = null;
-    showCamMessage(t('scan.nocam'));
+    const denied = e && (e.name === 'NotAllowedError' || e.name === 'SecurityError');
+    const why = !denied ? 'scan.nocam.busy' : ANDROID ? 'scan.nocam.android' : 'scan.nocam';
+    showCamMessage(t(why) + (settings.gallery ? ' ' + t('scan.nocam.gallery') : ''));
     return false;
   }
 }
 
 function stopCamera() {
+  camPending = null;         // a még folyamatban lévő indítás eredményét is kikapcsoljuk
   if (stream) stream.getTracks().forEach((t) => t.stop());
   stream = null;
   video.srcObject = null;
+}
+
+// Android: a háttérben ne maradjon bekapcsolva (az iPhone ezt magától intézi).
+function pauseCamera() {
+  if (!ANDROID) return;
+  if (!camPending) { stopCamera(); return; }
+  // az engedélykérő ablak is "háttérnek" látszik: ilyenkor megvárjuk az eredményt
+  camPending.then(() => setTimeout(() => { if (document.hidden) stopCamera(); }, 1500), () => {});
 }
 
 function showCamMessage(text) {
@@ -394,6 +609,23 @@ function scaledCopy(src, maxSide) {
   return c;
 }
 
+/* A lap valódi magasság / szélesség aránya. Ferdén fotózva a távolabbi rész rövidebbnek látszik; a
+ * perspektívából és a telefonkamerák jellemző látószögéből kiszámolható, mekkora volt valójában. */
+function pageRatio(P, W, H, fallback) {
+  const hm = solveHomography([[0, 0], [1, 0], [1, 1], [0, 1]], P.map((p) => [p[0] - W / 2, p[1] - H / 2]));
+  if (!hm) return fallback;
+  const f = 0.66 * Math.hypot(W, H);
+  const across = Math.hypot(hm[0] / f, hm[3] / f, hm[6]), down = Math.hypot(hm[1] / f, hm[4] / f, hm[7]);
+  let r = down / across;
+  if (!isFinite(r) || r / fallback > 2 || r / fallback < 0.5) return fallback;
+  // a szabványos lapméretekhez (A4 / A5, Letter, kártya) igazítjuk, ha nagyon közel van
+  for (const [std, tol] of [[Math.SQRT2, 0.03], [11 / 8.5, 0.018], [1.5858, 0.02]]) {
+    if (Math.abs(r / std - 1) < tol) r = std;
+    if (Math.abs(r * std - 1) < tol) r = 1 / std;
+  }
+  return r;
+}
+
 function warpQuad(src, quad) {
   if (isFull(quad)) return scaledCopy(src, MAX_OUT);
 
@@ -402,6 +634,8 @@ function warpQuad(src, quad) {
   const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
   let outW = Math.max(dist(P[0], P[1]), dist(P[3], P[2]));
   let outH = Math.max(dist(P[0], P[3]), dist(P[1], P[2]));
+  const ratio = pageRatio(P, W, H, outH / outW);
+  if (outH / outW < ratio) outH = outW * ratio; else outW = outH / ratio;
   const s = Math.min(1, MAX_OUT / Math.max(outW, outH));
   outW = Math.max(16, Math.round(outW * s));
   outH = Math.max(16, Math.round(outH * s));
@@ -448,11 +682,83 @@ function warpQuad(src, quad) {
 const canvasToBlob = (canvas, type, quality) =>
   new Promise((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('toBlob'))), type, quality));
 
+/* A képfájlban csak maga a kép marad: minden kísérő adatot (Exif, helyadat, megjegyzés, színprofil) kihagyunk.
+ * Ismeretlen felépítésnél inkább hibát jelzünk, mint hogy ellenőrizetlen adat kerüljön a dokumentumba. */
+const PNG_KEEP = ['IHDR', 'PLTE', 'tRNS', 'sRGB', 'gAMA', 'IDAT', 'IEND'];
+async function stripImage(blob) {
+  const b = new Uint8Array(await blob.arrayBuffer()), keep = [];
+  let p = 0;
+  const take = (n) => { keep.push(b.subarray(p, p + n)); p += n; };
+  if (b[0] === 0xff && b[1] === 0xd8) {
+    take(2);
+    while (p + 4 <= b.length && b[p] === 0xff) {
+      const m = b[p + 1];
+      if (m === 0xff) { p++; continue; }                                   // kitöltő bájt
+      if (m === 0xda) { take(b.length - p); return new Blob(keep, { type: 'image/jpeg' }); }
+      const n = 2 + ((b[p + 2] << 8) | b[p + 3]);
+      if ((m >= 0xe1 && m <= 0xef && m !== 0xee) || m === 0xfe) p += n; else take(n);
+    }
+  } else if (b[0] === 0x89 && b[1] === 0x50) {
+    take(8);
+    while (p + 12 <= b.length) {
+      const n = 12 + (((b[p] << 24) | (b[p + 1] << 16) | (b[p + 2] << 8) | b[p + 3]) >>> 0);
+      const type = String.fromCharCode(b[p + 4], b[p + 5], b[p + 6], b[p + 7]);
+      if (PNG_KEEP.includes(type)) take(n); else p += n;
+      if (type === 'IEND') return new Blob(keep, { type: 'image/png' });
+    }
+  }
+  throw new Error('ismeretlen képformátum');
+}
+
+// A vászon memóriáját azonnal elengedjük (az iPhone kevés vászonmemóriát ad, és lassan takarít).
+function freeCanvas(c) { if (c) { c.width = 0; c.height = 0; } }
+
+const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+
 // Az oldalakat tömörített JPEG-ként tartjuk, hogy sok oldalnál se fogyjon el a memória.
-async function makePage(canvas) {
-  const blob = await canvasToBlob(canvas, 'image/jpeg', 0.92);
-  const thumb = scaledCopy(canvas, 420).toDataURL('image/jpeg', 0.75);
-  return { blob, w: canvas.width, h: canvas.height, thumb };
+// A forgatást csak megjegyezzük (rot), így a kép minősége forgatáskor nem romlik.
+async function makePage(canvas, look) {
+  const blob = await stripImage(await canvasToBlob(canvas, 'image/jpeg', 0.92));
+  const small = scaledCopy(canvas, 420);
+  const thumb0 = small.toDataURL('image/jpeg', 0.75);
+  freeCanvas(small);
+  return { id: newId(), blob, w: canvas.width, h: canvas.height, rot: 0, look: look || 'original', thumb0, thumb: thumb0 };
+}
+
+// kép rajzolása elforgatva (0 / 90 / 180 / 270 fok, órajárás szerint)
+function drawTurned(img, w, h, rot, maxSide) {
+  const side = rot % 180 !== 0;
+  const s = Math.min(1, (maxSide || Infinity) / Math.max(w, h));
+  const dw = Math.max(1, Math.round(w * s)), dh = Math.max(1, Math.round(h * s));
+  const c = document.createElement('canvas');
+  c.width = side ? dh : dw; c.height = side ? dw : dh;
+  const x = c.getContext('2d');
+  x.imageSmoothingQuality = 'high';
+  x.translate(c.width / 2, c.height / 2);
+  x.rotate(rot * Math.PI / 180);
+  x.drawImage(img, -dw / 2, -dh / 2, dw, dh);
+  return c;
+}
+
+async function pageCanvas(page, maxSide) {
+  const bmp = await createImageBitmap(page.blob);
+  const c = drawTurned(bmp, bmp.width, bmp.height, page.rot, maxSide);
+  if (bmp.close) bmp.close();
+  return c;
+}
+
+function turnedThumb(page) {
+  if (!page.rot) return Promise.resolve(page.thumb0);
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      const c = drawTurned(img, img.naturalWidth, img.naturalHeight, page.rot);
+      resolve(c.toDataURL('image/jpeg', 0.75));
+      freeCanvas(c);
+    };
+    img.onerror = () => resolve(page.thumb0);
+    img.src = page.thumb0;
+  });
 }
 
 async function makePdf(pages) {
@@ -477,17 +783,24 @@ async function makePdf(pages) {
   offsets[2] = pos;
   add(`2 0 obj\n<< /Type /Pages /Kids [${kids}] /Count ${n} >>\nendobj\n`);
 
-  const pw = 595.28; // A4 szélesség pontban; a magasság a kép arányát követi
+  const A4 = [595.28, 841.89];   // pontban; a lapot az arányát megtartva ebbe illesztjük (fekve is)
   for (let i = 0; i < n; i++) {
     const p = pages[i];
     const pid = 3 + 3 * i, cid = pid + 1, iid = pid + 2;
-    const ph = +(pw * p.h / p.w).toFixed(2);
+    const rot = p.rot || 0, side = rot % 180 !== 0;
+    const w = side ? p.h : p.w, h = side ? p.w : p.h;
+    const [bw, bh] = h >= w ? A4 : [A4[1], A4[0]];
+    const k = Math.min(bw / w, bh / h);
+    const pw = +(w * k).toFixed(2), ph = +(h * k).toFixed(2);
 
     offsets[pid] = pos;
     add(`${pid} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pw} ${ph}] ` +
         `/Resources << /XObject << /Im0 ${iid} 0 R >> >> /Contents ${cid} 0 R >>\nendobj\n`);
 
-    const content = `q ${pw} 0 0 ${ph} 0 0 cm /Im0 Do Q`;
+    // a forgatás a PDF-ben csak egy mátrix, a képet nem kell újratömöríteni
+    const m = rot === 90 ? `0 ${-ph} ${pw} 0 0 ${ph}` : rot === 180 ? `${-pw} 0 0 ${-ph} ${pw} ${ph}`
+      : rot === 270 ? `0 ${ph} ${-pw} 0 ${pw} 0` : `${pw} 0 0 ${ph} 0 0`;
+    const content = `q ${m} cm /Im0 Do Q`;
     offsets[cid] = pos;
     add(`${cid} 0 obj\n<< /Length ${content.length} >>\nstream\n${content}\nendstream\nendobj\n`);
 
@@ -509,13 +822,9 @@ async function makePdf(pages) {
 }
 
 async function pageBlob(page, format) {
-  if (format === 'jpg') return page.blob;
-  const bmp = await createImageBitmap(page.blob);
-  const c = document.createElement('canvas');
-  c.width = bmp.width; c.height = bmp.height;
-  c.getContext('2d').drawImage(bmp, 0, 0);
-  if (bmp.close) bmp.close();
-  return canvasToBlob(c, 'image/png');
+  if (format === 'jpg' && !page.rot) return page.blob;
+  const c = await pageCanvas(page);
+  try { return await stripImage(await canvasToBlob(c, format === 'png' ? 'image/png' : 'image/jpeg', 0.95)); } finally { freeCanvas(c); }
 }
 
 const pad2 = (n) => String(n).padStart(2, '0');
@@ -524,25 +833,98 @@ function stamp() {
   return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}_${pad2(d.getHours())}-${pad2(d.getMinutes())}`;
 }
 
-async function makeFiles(pageList, format) {
-  const base = t('file.base') + '_' + stamp();
-  if (format === 'pdf') {
-    const blob = await makePdf(pageList);
-    return [new File([blob], base + '.pdf', { type: 'application/pdf' })];
-  }
-  const files = [];
-  for (let i = 0; i < pageList.length; i++) {
-    const blob = await pageBlob(pageList[i], format);
-    const name = base + (pageList.length > 1 ? `_${i + 1}` : '') + '.' + format;
-    files.push(new File([blob], name, { type: blob.type }));
-  }
-  return files;
+const defaultName = () => t('file.base') + '_' + stamp();
+
+/* Biztonságos fájlnév a beírt szövegből: nincs benne elérési út, vezérlőkarakter, írásirány-váltó
+ * (amivel egy kiterjesztést el lehetne rejteni), foglalt név, és nem túl hosszú. */
+const NAME_MAX = 80;
+function cleanName(raw) {
+  let v = String(raw || '').normalize('NFC')
+    .replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff\ufff9-\ufffb]/g, '')
+    .replace(/[\\/:*?"<>|]+/g, '-')
+    .replace(/\s+/g, ' ')
+    .replace(/\.(pdf|jpe?g|png)$/i, '');
+  const enc = new TextEncoder();
+  let chars = Array.from(v).slice(0, NAME_MAX);
+  while (enc.encode(chars.join('')).length > 180) chars = chars.slice(0, -1);     // a fájlrendszer bájtban számol
+  v = chars.join('').replace(/^[\s.\-]+|[\s.]+$/g, '');
+  if (/^(con|prn|aux|nul|com\d|lpt\d)$/i.test(v)) v = '_' + v;
+  return v;
+}
+
+// A fájlok tartalma (név nélkül, hogy az átnevezéshez ne kelljen újra elkészíteni).
+async function makeParts(pageList, format) {
+  if (format === 'pdf') return [{ blob: await makePdf(pageList), ext: 'pdf' }];
+  const out = [];
+  for (const p of pageList) out.push({ blob: await pageBlob(p, format), ext: format });
+  return out;
+}
+
+function nameFiles(parts, base) {
+  const digits = String(parts.length).length;
+  return parts.map((p, i) => new File([p.blob],
+    base + (parts.length > 1 ? '_' + String(i + 1).padStart(digits, '0') : '') + '.' + p.ext, { type: p.blob.type }));
 }
 
 /* ------------------------------------------------------------------ */
 /* Közös: letöltés és megosztás                                       */
 /* ------------------------------------------------------------------ */
+/* ---------- Android app: natív mentés és megosztás (AndroidBridge) ---------- */
+const ANDROID = !!(window.AndroidBridge && window.AndroidBridge.begin);
+const CHUNK = 3 * 262144;       // ennyi bájtot adunk át egyszerre, így nagy dokumentumnál sem fogy el a memória
+
+let androidShared = null;       // ezt hívjuk, ha a megosztó menüben tényleg választottál appot
+let androidJob = Promise.resolve();
+
+// A fájlok átadása, majd mentés vagy megosztás. Egyszerre csak egy fut.
+function toAndroid(files, end) {
+  const job = async () => {
+    const A = window.AndroidBridge;
+    const must = (ok, what) => { if (!ok) throw new Error('Android: ' + what); };
+    must(A.begin(), 'begin');
+    for (const f of files) {
+      must(A.file(f.name, f.type), 'file');
+      for (let at = 0; at < f.size; at += CHUNK) {
+        const bytes = new Uint8Array(await f.slice(at, at + CHUNK).arrayBuffer());
+        let bin = '';
+        for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+        must(A.data(btoa(bin)), 'data');
+      }
+    }
+    const r = JSON.parse(end(A));
+    must(r.ok, r.error);
+    return r;
+  };
+  const p = androidJob.then(job);
+  androidJob = p.catch(() => {});
+  return p;
+}
+
+async function androidSave(files) {
+  try {
+    const r = await toAndroid(files, (A) => A.save());
+    toast(t('saved.android', { where: t(r.folder === 'pictures' ? 'folder.pictures' : 'folder.downloads') }), 5000);
+    return true;
+  } catch (e) {
+    console.error(e);
+    toast(t('saved.fail'), 5000);
+    return false;
+  }
+}
+
+async function androidShare(files, onShared) {
+  try {
+    androidShared = null;
+    await toAndroid(files, (A) => { androidShared = onShared || null; return A.share(t('share.title')); });
+  } catch (e) {
+    console.error(e);
+    androidShared = null;
+    toast(t('share.fail'));
+  }
+}
+
 function download(files) {
+  if (ANDROID) return androidSave(files);
   files.forEach((file, i) => {
     setTimeout(() => {
       const url = URL.createObjectURL(file);
@@ -559,6 +941,7 @@ function download(files) {
 
 // A megosztást közvetlenül az érintés kezelőjéből kell hívni (a fájlok már készen állnak).
 function shareFiles(files, onShared) {
+  if (ANDROID) return androidShare(files, onShared);
   const data = { files, title: t('share.title') };
   if (navigator.share && navigator.canShare && navigator.canShare(data)) {
     navigator.share(data)
@@ -574,18 +957,32 @@ function shareFiles(files, onShared) {
 /* ------------------------------------------------------------------ */
 /* Szkennelési folyamat                                               */
 /* ------------------------------------------------------------------ */
-let pages = [];          // lezárt oldalak
-let original = null;     // az aktuális oldal nyers képe
-let quad = FULL();       // az aktuális vágás
-let cropped = null;      // az aktuális, körbevágott oldal
+let pages = [];             // lezárt oldalak
+let original = null;        // az aktuális oldal nyers képe
+let quad = FULL();          // az aktuális vágás
+let cropped = null;         // az aktuális, körbevágott oldal (javítás nélkül)
+let shown = null;           // ugyanaz a választott kinézettel: ez kerül a dokumentumba
+let shownLook = 'original';
 let busy = false;
+let session = null;         // { created, name, base }: az épp készülő dokumentum
+let retakeId = null;        // újrafotózás: ennek az oldalnak a helyére kerül a kép
+let scanFrom = 'home';      // a kamera Vissza gombja: 'home' | 'finish'
+let finishFrom = 'scan';    // a Befejezés Vissza gombja: 'review' | 'scan' | 'home'
+let lastPage = null;        // az utoljára lezárt oldal azonosítója
+let touched = false;        // módosítottál-e az oldalakon a Befejezés képernyőn
 
 function updateTitles() {
-  const title = t('page.n', { n: pages.length + 1 });
+  const at = retakeId ? pages.findIndex((p) => p.id === retakeId) : -1;
+  const title = at >= 0 ? t('page.retake', { n: at + 1 }) : t('page.n', { n: pages.length + 1 });
   $('#scan-title').textContent = title;
   $('#review-title').textContent = title;
+  // újrafotózásnál csak elfogadni vagy megszakítani lehet
+  $('#btn-continue').hidden = at >= 0;
+  $('#btn-finish span').textContent = t(at >= 0 ? 'crop.done' : 'review.finish');
+  $('#btn-discard span').textContent = t(at >= 0 ? 'cancel' : 'discard');
+  $('#btn-scan-done').hidden = !pages.length || at >= 0;
   const thumb = $('#last-thumb');
-  thumb.hidden = pages.length === 0;
+  thumb.hidden = !pages.length || at >= 0;
   if (pages.length) {
     thumb.querySelector('img').src = pages[pages.length - 1].thumb;
     $('#last-badge').textContent = pages.length;
@@ -598,6 +995,7 @@ let pendingNeedChange = null;
 async function enterScan() {
   show('scan');
   updateTitles();
+  $('#gallery-btn').hidden = !settings.gallery;
   $('#scan-hint').textContent = t('scan.hint');
   $('#scan-hint').classList.remove('ok', 'warn');
   const live = settings.autoCrop && settings.liveFrame && !!window.Live;
@@ -622,12 +1020,28 @@ async function enterScan() {
   pendingNeedChange = null;
 }
 
+function dropCurrent() {
+  if (shown && shown !== cropped) freeCanvas(shown);
+  freeCanvas(cropped); freeCanvas(original);
+  original = null; cropped = null; shown = null; shownLook = 'original';
+  lookToken++;
+}
+
+function setCropped(canvas) {
+  if (shown && shown !== cropped) freeCanvas(shown);
+  freeCanvas(cropped);
+  cropped = canvas; shown = null; shownLook = 'original';
+}
+
+// A memória ürítése. A telefonra mentett, félbehagyott szkennelést nem törli.
 function resetSession() {
-  filesToken++;
-  readyFiles = null;
-  pages = []; original = null; cropped = null;
+  cancelParts();
+  dropCurrent();
+  pages = [];
   quad = FULL();
   busy = false;
+  session = { created: Date.now(), name: '', base: defaultName() };
+  retakeId = null; scanFrom = 'home'; finishFrom = 'scan'; lastPage = null; touched = false;
   lastCapturedLive = null; pendingNeedChange = null;
 }
 
@@ -636,11 +1050,37 @@ function goHome() {
   resetSession();
   renderHome();
   show('home');
+  if (!draft.closing) switchToUpdate();
 }
 
-function startScan() {
+async function startScan() {
+  const head = settings.draft ? await draft.peek() : null;
+  if (head) {
+    const what = await choose({
+      title: t('draft.ask.title'),
+      text: t('draft.ask.text', { pages: pagesText(head.order.length) }),
+      buttons: [
+        { value: 'resume', label: t('draft.resume') },
+        { value: 'new', label: t('draft.new'), kind: 'danger' }
+      ]
+    });
+    if (what === 'resume') { await resumeDraft(); return; }
+    if (what !== 'new') return;
+    await draft.clear();
+  }
   resetSession();
   enterScan();
+}
+
+async function resumeDraft() {
+  let d = null;
+  try { d = await draft.load(); } catch (e) { console.error(e); }
+  if (!d) { toast(t('draft.gone')); renderHome(); return; }
+  resetSession();
+  pages = d.pages;
+  session.created = d.created;
+  session.name = cleanName(d.name);
+  if (settings.organize) openFinish('home'); else enterScan();
 }
 
 function setBusy(on) {
@@ -659,6 +1099,95 @@ async function shoot() {
   if (window.Live) window.Live.stop();
   lastCapturedLive = live ? live.quad : null;
   await processImage(frame, live);
+}
+
+/* ---------- Képjavítás (háttérszálon; ha az nem indul el, a fő szálon) ---------- */
+const enhancer = {
+  worker: null, failed: false, seq: 0, waiting: new Map(),
+
+  start() {
+    if (this.worker || this.failed) return;
+    const fail = () => {
+      clearTimeout(timer);
+      if (this.worker) this.worker.terminate();
+      this.failed = true; this.worker = null;
+      for (const j of this.waiting.values()) j.reject(new Error('worker'));
+      this.waiting.clear();
+    };
+    const timer = setTimeout(fail, 6000);     // ha a háttérszál el sem indul, a fő szálon számolunk
+    try {
+      this.worker = new Worker('enhancework.js');
+      this.worker.onerror = fail;
+      this.worker.onmessage = (e) => {
+        if (e.data.ready) { clearTimeout(timer); return; }
+        const j = this.waiting.get(e.data.id);
+        this.waiting.delete(e.data.id);
+        if (!j) return;
+        if (e.data.error) j.reject(new Error(e.data.error)); else j.resolve(e.data.data);
+      };
+    } catch (e) { fail(); }
+  },
+
+  // új vásznat ad vissza, az eredetihez nem nyúl
+  async run(canvas, mode) {
+    const w = canvas.width, h = canvas.height;
+    const read = () => canvas.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, w, h);
+    let px = null;
+    this.start();
+    if (this.worker) {
+      const img = read(), id = ++this.seq;
+      try {
+        px = new Uint8ClampedArray(await new Promise((resolve, reject) => {
+          this.waiting.set(id, { resolve, reject });
+          this.worker.postMessage({ id, data: img.data.buffer, width: w, height: h, mode }, [img.data.buffer]);
+        }));
+      } catch (e) { px = null; }
+    }
+    if (!px) {
+      const img = read();
+      await nextFrame();
+      window.Enhance.process(img.data, w, h, mode);
+      px = img.data;
+    }
+    const out = document.createElement('canvas');
+    out.width = w; out.height = h;
+    out.getContext('2d').putImageData(new ImageData(px, w, h), 0, 0);
+    return out;
+  }
+};
+
+let lookToken = 0;
+async function applyLook(mode) {
+  const token = ++lookToken, base = cropped;
+  const want = settings.enhance && LOOKS.includes(mode) ? mode : 'original';
+  let c = base;
+  if (want !== 'original') {
+    try { c = await enhancer.run(base, want); } catch (e) { console.error(e); toast(t('look.fail')); c = base; }
+  }
+  if (token !== lookToken || base !== cropped) { if (c !== base) freeCanvas(c); return; }
+  if (shown && shown !== cropped) freeCanvas(shown);
+  shown = c;
+  shownLook = c === base ? 'original' : want;
+}
+
+function renderLooks() {
+  $('#looks').hidden = !settings.enhance;
+  document.querySelectorAll('#looks button').forEach((b) => {
+    const on = b.dataset.look === shownLook;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-checked', on ? 'true' : 'false');
+  });
+}
+
+async function pickLook(mode) {
+  if (busy || !cropped || mode === shownLook) return;
+  settings.look = mode;           // a következő oldal is így készül
+  saveSettings();
+  busy = true;
+  $('#review-busy').hidden = false;
+  await nextFrame();
+  try { await applyLook(mode); } finally { busy = false; $('#review-busy').hidden = true; }
+  if (current === 'review') { drawReview(); renderLooks(); }
 }
 
 /* Javaslat a kézi vágáshoz, ha a felismerés nem elég biztos */
@@ -692,7 +1221,9 @@ async function processImage(canvas, live) {
   setBusy(true);
   await nextFrame();
   try {
+    dropCurrent();
     original = scaledCopy(canvas, MAX_SRC);
+    if (canvas !== original) freeCanvas(canvas);
     quad = FULL();
     let det = null;
     if (settings.autoCrop) {
@@ -703,15 +1234,18 @@ async function processImage(canvas, live) {
     if (det && det.level === 'high' && det.quad) {
       // biztos a felismerés: automatikusan vágunk
       quad = det.quad;
-      cropped = warpQuad(original, quad);
+      setCropped(warpQuad(original, quad));
+      await applyLook(settings.look);
       showReview();
-    } else if (settings.autoCrop) {
+    } else if (settings.autoCrop && settings.manualCrop) {
       // bizonytalan: inkább a kézi igazítást mutatjuk, mint hogy rosszul vágjunk
-      cropped = scaledCopy(original, MAX_OUT);
+      setCropped(scaledCopy(original, MAX_OUT));
       openCrop(suggestionFor(det), hasSuggestion(det) ? 'uncertain' : 'notfound');
     } else {
-      cropped = warpQuad(original, quad);
+      setCropped(warpQuad(original, quad));
+      await applyLook(settings.look);
       showReview();
+      if (settings.autoCrop) toast(t('crop.skipped'));
     }
   } catch (e) {
     console.error(e);
@@ -722,16 +1256,20 @@ async function processImage(canvas, live) {
 }
 
 function drawReview() {
-  const view = $('#review-canvas');
-  const s = Math.min(1, 1400 / Math.max(cropped.width, cropped.height));
-  view.width = Math.round(cropped.width * s);
-  view.height = Math.round(cropped.height * s);
-  view.getContext('2d').drawImage(cropped, 0, 0, view.width, view.height);
+  const src = shown || cropped, view = $('#review-canvas');
+  const s = Math.min(1, 1400 / Math.max(src.width, src.height));
+  view.width = Math.round(src.width * s);
+  view.height = Math.round(src.height * s);
+  const x = view.getContext('2d');
+  x.imageSmoothingQuality = 'high';
+  x.drawImage(src, 0, 0, view.width, view.height);
 }
 
 function showReview() {
   updateTitles();
   drawReview();
+  renderLooks();
+  $('#btn-crop').hidden = !settings.manualCrop;
   updateShakeHint();
   show('review');
 }
@@ -739,9 +1277,26 @@ function showReview() {
 // Újra: eldobja az oldalt, és ugyanazt újra beolvassa.
 function rescan() {
   if (busy) return;
-  original = null; cropped = null;
+  dropCurrent();
   pendingNeedChange = null;
   enterScan();
+}
+
+// Az előnézeten lévő oldal eltárolása (a listában és a félbehagyott szkennelésben is).
+async function storePage() {
+  const page = await makePage(shown || cropped, shownLook);
+  const at = retakeId ? pages.findIndex((p) => p.id === retakeId) : -1;
+  if (at >= 0) {
+    pages[at] = page;
+  } else {
+    pages.push(page);
+  }
+  // Csak akkor lépünk tovább, ha az oldal már biztonságban van (de egy akadozó tárhelyre nem várunk sokáig).
+  await Promise.race([draft.save(page), new Promise((r) => setTimeout(r, 1500))]);
+  if (at >= 0) draft.drop(retakeId);
+  retakeId = null;
+  lastPage = page.id;
+  return at >= 0;
 }
 
 // Folytatás: eltárolja az oldalt, jöhet a következő.
@@ -749,14 +1304,15 @@ async function keepAndContinue() {
   if (busy || !cropped) return;
   busy = true;
   try {
-    pages.push(await makePage(cropped));
+    await storePage();
   } catch (e) {
-    busy = false;
+    console.error(e);
     toast(t('err.savePage'));
     return;
+  } finally {
+    busy = false;
   }
-  busy = false;
-  original = null; cropped = null;
+  dropCurrent();
   pendingNeedChange = lastCapturedLive;   // ugyanazt a lapot ne fotózza le újra magától
   enterScan();
 }
@@ -765,33 +1321,63 @@ async function keepAndContinue() {
 async function finish() {
   if (busy || !cropped) return;
   busy = true;
+  let replaced = false;
   try {
-    pages.push(await makePage(cropped));
+    replaced = await storePage();
   } catch (e) {
-    busy = false;
+    console.error(e);
     toast(t('err.savePage'));
     return;
+  } finally {
+    busy = false;
   }
-  busy = false;
   stopCamera();
-  openFinish();
+  touched = replaced;
+  openFinish(replaced ? 'scan' : 'review');
+}
+
+// Befejezés a kamerából: nincs több oldal.
+function finishFromScan() {
+  if (busy || !pages.length) return;
+  stopCamera();
+  openFinish('scan');
 }
 
 // Elvetés: minden beolvasott oldal eldobása, vissza a főoldalra.
 async function discardAll() {
-  const count = pages.length + (cropped ? 1 : 0);
+  if (busy) return;
+  if (current === 'review' && retakeId) { cancelRetake(); return; }
+  const count = pages.length + (current === 'review' && cropped ? 1 : 0);
   const ok = await ask({
     title: t('dlg.discard.title'),
     text: count > 1 ? t('dlg.discard.textN', { n: count }) : t('dlg.discard.text1'),
     ok: t('discard'),
     danger: true
   });
-  if (ok) goHome();
+  if (!ok) return;
+  draft.clear();
+  goHome();
 }
 
-// Vissza a kamerából a főoldalra.
+function cancelRetake() {
+  retakeId = null;
+  dropCurrent();
+  stopCamera();
+  openFinish('scan');
+}
+
+// Vissza a kamerából.
 async function leaveScan() {
+  if (busy) return;
+  if (retakeId) { cancelRetake(); return; }
+  if (scanFrom === 'finish' && pages.length) { stopCamera(); openFinish(finishFrom === 'home' ? 'home' : 'scan'); return; }
   if (pages.length) {
+    if (settings.draft) {
+      const n = pages.length;
+      goHome();
+      toast(t('draft.kept', { pages: pagesText(n) }), 4500);
+      return;
+    }
     const ok = await ask({
       title: t('dlg.exit.title'),
       text: pages.length > 1 ? t('dlg.discard.textN', { n: pages.length }) : t('dlg.discard.text1'),
@@ -850,6 +1436,7 @@ function snapTargets() {
 }
 
 function showLoupe(p) {
+  if (!settings.loupe) return;
   const loupe = $('#loupe');
   const src = $('#crop-canvas');
   const stage = $('#crop-stage').getBoundingClientRect();
@@ -888,6 +1475,7 @@ function hideLoupe() { $('#loupe').hidden = true; }
 
 // húzás közben: mágneses tapadás a felismert sarkokra (kis távolságon belül)
 function magnet(p) {
+  if (!settings.loupe) return p;
   const r = $('#crop-stage').getBoundingClientRect();
   let best = null, bd = 16;   // képernyő-pont
   for (const q of snapTargets()) {
@@ -977,7 +1565,7 @@ function setupCropHandles() {
       dragging = -1;
       h.classList.remove('active', 'snapped');
       hideLoupe();
-      if (moved && settings.autoCrop) { snapCornerToEdges(i); renderCrop(); }
+      if (moved && settings.loupe) { snapCornerToEdges(i); renderCrop(); }
     };
     h.addEventListener('pointerup', end);
     h.addEventListener('pointercancel', end);
@@ -1012,92 +1600,371 @@ function setupCropHandles() {
 }
 
 async function applyCrop() {
+  if (busy) return;
   quad = editQuad.map((p) => ({ x: p.x, y: p.y }));
+  await redoReview(() => setCropped(warpQuad(original, quad)));
+}
+
+// Vissza a vágásból: ha még nem volt vágás, a teljes kép marad.
+async function cancelCrop() {
+  if (busy) return;
+  if (shown) { showReview(); return; }
+  await redoReview(() => {});
+}
+
+async function redoReview(change) {
+  busy = true;
+  $('#btn-crop').hidden = !settings.manualCrop;
+  $('#review-busy').hidden = false;
   show('review');
   await nextFrame();
-  cropped = warpQuad(original, quad);
+  try {
+    change();
+    await applyLook(settings.look);
+  } catch (e) {
+    console.error(e);
+    toast(t('err.process'));
+  } finally {
+    busy = false;
+    $('#review-busy').hidden = true;
+  }
+  cropPixels = null;
   showReview();
 }
 
 /* ------------------------------------------------------------------ */
 /* Befejezés: mentés / megosztás                                      */
 /* ------------------------------------------------------------------ */
-let readyFiles = null;
+let readyParts = null;      // a kész fájlok tartalma (név nélkül)
 let filesToken = 0;
+let partsTimer = null;
 
 function fillThumbs(container, thumbs) {
-  container.innerHTML = '';
+  container.textContent = '';
   thumbs.forEach((src, i) => {
-    const wrap = document.createElement('div');
-    wrap.className = 't';
-    const img = document.createElement('img');
-    img.src = src;
-    const n = document.createElement('span');
-    n.className = 'n';
-    n.textContent = i + 1;
-    wrap.append(img, n);
+    const wrap = make('div', 't');
+    wrap.append(makeThumb(src), make('span', 'n', i + 1));
     container.append(wrap);
   });
 }
 
-function openFinish() {
-  show('finish');
-  const format = settings.format;
-  const sub = `${pages.length} ${t('count.pages', { n: pages.length })} · ${FORMAT_NAMES[format]}`;
-  $('#finish-sub').textContent = sub;
-  fillThumbs($('#thumbs'), pages.map((p) => p.thumb));
+function cancelParts() {
+  filesToken++;
+  clearTimeout(partsTimer);
+  readyParts = null;
+}
 
-  // A fájlt előre elkészítjük, hogy a Megosztás gomb azonnal, kattintásra működjön
-  // (a böngésző csak közvetlen érintésre enged megosztani).
-  readyFiles = null;
+function openFinish(from) {
+  finishFrom = from;
+  scanFrom = 'home';
+  retakeId = null;
+  show('finish');
+  renderFinish();
+  prepareParts();
+}
+
+function finishSummary(size) {
+  return `${pagesText(pages.length)} · ${FORMAT_NAMES[settings.format]}${size ? ' · ' + formatSize(size) : ''}`;
+}
+
+function renderFinish() {
+  $('#finish-sub').textContent = finishSummary();
+  $('#name-row').hidden = !settings.naming;
+  $('#doc-name').value = session.name;
+  $('#doc-name').placeholder = session.base;
+  $('#name-ext').textContent = '.' + settings.format;
+  $('#thumbs').hidden = settings.organize;
+  $('#pages').hidden = !settings.organize;
+  $('#pages-hint').hidden = !settings.organize;
+  if (settings.organize) renderPages(); else fillThumbs($('#thumbs'), pages.map((p) => p.thumb));
+}
+
+// A fájlt előre elkészítjük, hogy a Megosztás gomb azonnal, kattintásra működjön
+// (a böngésző csak közvetlen érintésre enged megosztani).
+function prepareParts(delay = 0) {
+  cancelParts();
   $('#btn-save').disabled = true;
   $('#btn-share').disabled = true;
   $('#finish-status').textContent = t('finish.preparing');
-  const token = ++filesToken;
-  const snapshot = pages.slice();
-  makeFiles(snapshot, format).then((files) => {
-    if (token !== filesToken) return;
-    readyFiles = files;
-    const size = files.reduce((n, f) => n + f.size, 0);
-    $('#finish-sub').textContent = `${sub} · ${formatSize(size)}`;
-    $('#btn-save').disabled = false;
-    $('#btn-share').disabled = false;
-    $('#finish-status').textContent = files.length > 1 ? t('finish.readyN', { n: files.length }) : t('finish.ready1');
-  }).catch((e) => {
-    console.error(e);
-    if (token === filesToken) $('#finish-status').textContent = t('finish.fail');
-  });
+  $('#finish-sub').textContent = finishSummary();
+  const token = filesToken, list = pages.slice(), format = settings.format;
+  partsTimer = setTimeout(() => {
+    makeParts(list, format).then((parts) => {
+      if (token !== filesToken) return;
+      readyParts = parts;
+      $('#finish-sub').textContent = finishSummary(parts.reduce((n, p) => n + p.blob.size, 0));
+      $('#btn-save').disabled = false;
+      $('#btn-share').disabled = false;
+      $('#finish-status').textContent = parts.length > 1 ? t('finish.readyN', { n: parts.length }) : t('finish.ready1');
+    }).catch((e) => {
+      console.error(e);
+      if (token === filesToken) $('#finish-status').textContent = t('finish.fail');
+    });
+  }, delay);
 }
 
 function backFromFinish() {
-  filesToken++;
-  readyFiles = null;
-  if (pages.length) pages.pop();
-  show('review');
-  startCamera();   // hogy az Újra / Folytatás azonnal működjön
-  updateTitles();
+  if (busy) return;          // mentés közben ne lehessen elvinni a dokumentumot
+  cancelParts();
+  if (finishFrom === 'home') { goHome(); return; }        // a félbehagyott szkennelés megmarad
+  const last = pages[pages.length - 1];
+  if (finishFrom === 'review' && !touched && cropped && last && last.id === lastPage) {
+    pages.pop();
+    draft.drop(last.id);
+    showReview();
+    startCamera();   // hogy az Újra / Folytatás azonnal működjön
+    return;
+  }
+  toCamera('home');
 }
 
-function completeFinish() {
-  const files = readyFiles;
-  const list = pages.slice();
-  const format = settings.format;
-  const saved = recordDocument(files, list, format);
+// Vissza a kamerához. from: hová visz majd a kamera Vissza gombja.
+function toCamera(from) {
+  cancelParts();
+  dropCurrent();
+  scanFrom = from;
+  pendingNeedChange = lastCapturedLive;
+  enterScan();
+}
+
+// további oldal: a kamerából a Vissza ide hoz vissza
+function addPage() { if (!busy) toCamera('finish'); }
+
+const fileBase = () => (settings.naming && session.name) || session.base;
+
+function completeFinish(files) {
+  const list = pages.slice(), format = settings.format, name = settings.naming ? session.name : '', created = session.created;
+  const saved = recordDocument(files, list, format, name);
+  draft.closing = true;       // a főoldalon már ne ajánlja fel folytatásra
   goHome();
-  // Az előzmény mentése után frissítjük a főoldalt, hogy az új elem is megjelenjen.
-  saved.then(() => { if (current === 'home') renderHome(); });
+  // Az előzmény mentése után törölhető a piszkozat, és frissül a főoldal.
+  saved.then(() => draft.forget(created, list.map((p) => p.id))).then(() => {
+    draft.closing = false;
+    if (current === 'home') { renderHome(); switchToUpdate(); }
+  });
 }
 
-function saveToPhone() {
-  if (!readyFiles) return;
-  download(readyFiles);
+// Android: az átadás alatt ne lehessen kétszer elindítani
+async function whileBusy(job) {
+  const buttons = ['#btn-save', '#btn-share', '#doc-save', '#doc-share'].map($);
+  busy = true;
+  buttons.forEach((b) => { b.disabled = true; });
+  try { return await job(); } finally {
+    busy = false;
+    buttons.forEach((b) => { b.disabled = false; });
+  }
+}
+
+async function saveToPhone() {
+  if (!readyParts || busy) return;
+  const files = nameFiles(readyParts, fileBase());
+  if (ANDROID) {
+    // csak sikeres mentés után zárjuk le a dokumentumot
+    if (await whileBusy(() => androidSave(files))) completeFinish(files);
+    return;
+  }
+  download(files);
   toast(settings.format === 'pdf' ? t('saved.pdf') : t('saved.other'), 5000);
-  completeFinish();
+  completeFinish(files);
 }
 
 function shareFinished() {
-  if (!readyFiles) return;
-  shareFiles(readyFiles, completeFinish);
+  if (!readyParts || busy) return;
+  const files = nameFiles(readyParts, fileBase());
+  const done = () => completeFinish(files);
+  if (ANDROID) whileBusy(() => androidShare(files, done)); else shareFiles(files, done);
+}
+
+/* ------------------------------------------------------------------ */
+/* Oldalak rendezése                                                   */
+/* ------------------------------------------------------------------ */
+function renderPages() {
+  const grid = $('#pages');
+  grid.textContent = '';
+  pages.forEach((p, i) => {
+    const b = make('button', 'page-tile');
+    b.dataset.id = p.id;
+    b.setAttribute('aria-label', t('page.n', { n: i + 1 }));
+    b.append(makeThumb(p.thumb), make('span', 'n', i + 1));
+    grid.append(b);
+  });
+  const add = make('button', 'page-tile add');
+  add.id = 'page-add';
+  add.append(makeIcon('plus'), make('span', '', t('pages.add')));
+  add.addEventListener('click', addPage);
+  grid.append(add);
+}
+
+function pagesChanged(page) {
+  touched = true;
+  draft.save(page);
+}
+
+/* Átrendezés: hosszan nyomva "felemeled" az oldalt, és a helyére húzod. */
+function setupPageGrid() {
+  const grid = $('#pages'), box = $('#finish-main');
+  let press = null, drag = null, muteClick = false;
+  const tiles = () => [...grid.querySelectorAll('.page-tile[data-id]')];
+
+  const place = (x, y) => {
+    const e = drag.tile;
+    e.style.transform = 'none';
+    const r = e.getBoundingClientRect();
+    e.style.transform = `translate(${x - drag.dx - r.left}px, ${y - drag.dy - r.top}px) scale(1.05)`;
+  };
+  const begin = () => {
+    if (!press || pages.length < 2) return;
+    const r = press.tile.getBoundingClientRect();
+    drag = { tile: press.tile, dx: press.x - r.left, dy: press.y - r.top };
+    drag.tile.classList.add('dragging');
+    if (navigator.vibrate) navigator.vibrate(12);
+    place(press.x, press.y);
+  };
+  const stop = (commit) => {
+    if (press) clearTimeout(press.timer);
+    press = null;
+    if (!drag) return;
+    drag.tile.classList.remove('dragging');
+    drag.tile.style.transform = '';
+    drag = null;
+    muteClick = true;
+    setTimeout(() => { muteClick = false; }, 60);
+    const order = tiles().map((e) => e.dataset.id);
+    if (commit && order.join() !== pages.map((p) => p.id).join()) {
+      pages = order.map((id) => pages.find((p) => p.id === id));
+      pagesChanged();
+      prepareParts(250);
+    }
+    renderPages();
+  };
+
+  grid.addEventListener('pointerdown', (e) => {
+    const tile = e.target.closest('.page-tile[data-id]');
+    if (!tile || !e.isPrimary || e.button > 0) return;
+    press = { tile, x: e.clientX, y: e.clientY, pointer: e.pointerId, timer: setTimeout(begin, 280) };
+  });
+  window.addEventListener('pointermove', (e) => {
+    if (!press || e.pointerId !== press.pointer) return;
+    if (!drag) {
+      if (Math.hypot(e.clientX - press.x, e.clientY - press.y) > 9) stop(false);   // görgetés, nem húzás
+      return;
+    }
+    const under = document.elementFromPoint(e.clientX, e.clientY);
+    const over = under && under.closest('.page-tile[data-id]');
+    if (over && over !== drag.tile && grid.contains(over)) {
+      const list = tiles();
+      if (list.indexOf(drag.tile) < list.indexOf(over)) over.after(drag.tile); else over.before(drag.tile);
+      tiles().forEach((q, i) => { q.querySelector('.n').textContent = i + 1; });
+    }
+    const r = box.getBoundingClientRect();
+    if (e.clientY < r.top + 50) box.scrollBy(0, -14); else if (e.clientY > r.bottom - 50) box.scrollBy(0, 14);
+    place(e.clientX, e.clientY);
+  });
+  window.addEventListener('pointerup', (e) => { if (press && e.pointerId === press.pointer) stop(true); });
+  window.addEventListener('pointercancel', (e) => { if (press && e.pointerId === press.pointer) stop(false); });
+  // húzás közben ne görgessen a lista (ezt csak nem passzív figyelőből lehet tiltani)
+  grid.addEventListener('touchmove', (e) => { if (drag) e.preventDefault(); }, { passive: false });
+  grid.addEventListener('contextmenu', (e) => e.preventDefault());
+  grid.addEventListener('click', (e) => {
+    const tile = e.target.closest('.page-tile[data-id]');
+    if (tile && !muteClick) openPage(tile.dataset.id);
+  });
+}
+
+/* ---------- Egy oldal szerkesztése ---------- */
+let pageId = null;
+let pageToken = 0;
+const pageAt = () => pages.findIndex((p) => p.id === pageId);
+
+function openPage(id) {
+  if (busy) return;
+  pageId = id;
+  const view = $('#page-canvas');
+  view.width = view.height = 1;
+  show('page');
+  renderPage();
+}
+
+async function renderPage() {
+  const i = pageAt(), p = pages[i], token = ++pageToken;
+  if (!p) { closePage(); return; }
+  $('#page-title').textContent = t('page.of', { n: i + 1, all: pages.length });
+  $('#page-earlier').disabled = i === 0;
+  $('#page-later').disabled = i === pages.length - 1;
+  try {
+    const c = await pageCanvas(p, 1400);
+    if (token === pageToken) {
+      const view = $('#page-canvas');
+      view.width = c.width; view.height = c.height;
+      view.getContext('2d').drawImage(c, 0, 0);
+    }
+    freeCanvas(c);
+  } catch (e) { console.error(e); toast(t('err.open')); }
+}
+
+function closePage() {
+  pageToken++;
+  show('finish');
+  renderFinish();
+  prepareParts();
+}
+
+async function turnPage(deg) {
+  const p = pages[pageAt()];
+  if (!p) return;
+  p.rot = (p.rot + deg + 360) % 360;
+  renderPage();
+  p.thumb = await turnedThumb(p);
+  pagesChanged(p);
+}
+
+function movePage(step) {
+  const i = pageAt(), j = i + step;
+  if (i < 0 || j < 0 || j >= pages.length) return;
+  [pages[i], pages[j]] = [pages[j], pages[i]];
+  pagesChanged();
+  renderPage();
+}
+
+async function deletePage() {
+  const i = pageAt();
+  if (i < 0) return;
+  const only = pages.length === 1;
+  const ok = await ask({
+    title: t('dlg.page.title', { n: i + 1 }),
+    text: only ? t('dlg.page.only') : t('dlg.page.text'),
+    ok: t('delete'),
+    danger: true
+  });
+  if (!ok) return;
+  if (only) { draft.clear(); goHome(); return; }
+  const [p] = pages.splice(i, 1);
+  touched = true;
+  draft.drop(p.id);
+  closePage();
+}
+
+function retakePage() {
+  const p = pages[pageAt()];
+  if (!p) return;
+  cancelParts();
+  dropCurrent();
+  retakeId = p.id;
+  pendingNeedChange = null;
+  enterScan();
+}
+
+/* ---------- Saját fájlnév ---------- */
+function setupName() {
+  const input = $('#doc-name');
+  let timer = null;
+  input.addEventListener('input', () => {
+    session.name = cleanName(input.value);
+    clearTimeout(timer);
+    timer = setTimeout(() => draft.save(), 400);
+  });
+  input.addEventListener('blur', () => { input.value = session.name; });   // a ténylegesen használt név látszik
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') input.blur(); });
 }
 
 /* ------------------------------------------------------------------ */
@@ -1116,8 +1983,8 @@ async function openDoc(id) {
   docFiles = null;
   const token = ++docToken;
   show('doc');
-  $('#doc-title').textContent = formatDate(meta.created);
-  $('#doc-sub').textContent = `${meta.pages} ${t('count.pages', { n: meta.pages })} · ${FORMAT_NAMES[meta.format] || meta.format.toUpperCase()}`;
+  $('#doc-title').textContent = meta.name || formatDate(meta.created);
+  $('#doc-sub').textContent = `${meta.name ? formatDate(meta.created) + ' · ' : ''}${pagesText(meta.pages)} · ${formatName(meta.format)}`;
   fillThumbs($('#doc-thumbs'), meta.thumbs || [meta.thumb]);
   $('#doc-save').disabled = true;
   $('#doc-share').disabled = true;
@@ -1126,7 +1993,7 @@ async function openDoc(id) {
     const recs = await history.files(id);
     if (token !== docToken) return;
     if (!recs) throw new Error('hiányzó fájl');
-    docFiles = recs.map((r) => new File([r.blob], r.name, { type: r.type }));
+    docFiles = recs.map((r) => new File([r.data || r.blob], r.name, { type: r.type }));   // a régi verzió még Blobot tárolt
     const size = docFiles.reduce((n, f) => n + f.size, 0);
     $('#doc-sub').textContent += ` · ${formatSize(size)}`;
     $('#doc-save').disabled = false;
@@ -1175,10 +2042,18 @@ async function enableShake() {
   } else {
     motionState = 'granted';
   }
-  if (motionState === 'granted' && !motionListening) {
-    window.addEventListener('devicemotion', onMotion);
-    motionListening = true;
-  }
+  syncMotion();
+}
+
+// Az érzékelő csak az eredmény képernyőjén működik, máshol feleslegesen fogyasztana.
+function syncMotion() {
+  const want = motionState === 'granted' && settings.shake && current === 'review' && !document.hidden;
+  if (want === motionListening) return;
+  motionListening = want;
+  lastMag = null;
+  spikes = [];
+  if (want) window.addEventListener('devicemotion', onMotion);
+  else window.removeEventListener('devicemotion', onMotion);
 }
 
 function onMotion(e) {
@@ -1204,7 +2079,7 @@ function onMotion(e) {
 
 function shakeMessage() {
   if (!settings.shake) return '';
-  if (motionState === 'denied') return t('shake.denied');
+  if (motionState === 'denied') return t(ANDROID ? 'shake.unsupported' : 'shake.denied');
   if (motionState === 'unsupported') return t('shake.unsupported');
   return t('shake.hint');
 }
@@ -1229,8 +2104,10 @@ function renderHome() {
   $('#stat-pages').textContent = stats.pages;
   $('#stat-docs').nextElementSibling.textContent = t('home.stat.docs', { n: stats.docs });
   $('#stat-pages').nextElementSibling.textContent = t('home.stat.pages', { n: stats.pages });
+  $('#stats').hidden = !settings.stats;
   renderFormat();
   renderStreak();
+  renderDraftCard();
   renderHistory();
 }
 
@@ -1250,18 +2127,63 @@ function setLanguage(lang) {
   renderSettings();
 }
 
+// kapcsoló a lapon -> beállítás
+const SWITCHES = {
+  'set-live': 'liveFrame', 'set-autoshoot': 'autoShoot', 'set-gallery': 'gallery', 'set-shake': 'shake',
+  'set-autocrop': 'autoCrop', 'set-manualcrop': 'manualCrop', 'set-loupe': 'loupe', 'set-enhance': 'enhance',
+  'set-organize': 'organize', 'set-naming': 'naming', 'set-draft': 'draft', 'set-history': 'history',
+  'set-streak': 'streak', 'set-stats': 'stats'
+};
+
 function renderSettings() {
   renderLang();
   renderFormat();
-  $('#set-shake').checked = settings.shake;
-  $('#set-autocrop').checked = settings.autoCrop;
-  $('#set-live').checked = settings.liveFrame;
-  $('#set-autoshoot').checked = settings.autoShoot;
+  for (const [id, key] of Object.entries(SWITCHES)) $('#' + id).checked = settings[key];
+  // ami egy másik funkcióra épül, az annak a kikapcsolásakor nem állítható
   $('#set-live').disabled = !settings.autoCrop;
   $('#set-autoshoot').disabled = !settings.autoCrop || !settings.liveFrame;
-  $('#set-streak').checked = settings.streak;
-  $('#set-history').checked = settings.history;
+  $('#set-loupe').disabled = !settings.manualCrop;
   $('#shake-status').textContent = settings.shake && (motionState === 'denied' || motionState === 'unsupported') ? shakeMessage() : '';
+}
+
+// Kikapcsoláskor a funkcióhoz tárolt adat sorsát is tisztázzuk. false: a kikapcsolást visszavontad.
+async function beforeSwitchOff(key) {
+  if (key === 'draft') {
+    const head = await draft.peek();
+    if (head) {
+      const ok = await ask({
+        title: t('dlg.draftOff.title'),
+        text: t('dlg.draftOff.text', { pages: pagesText(head.order.length) }),
+        ok: t('dlg.draftOff.ok'),
+        danger: true
+      });
+      if (!ok) return false;
+    }
+    await draft.clear();
+  }
+  if (key === 'history') {
+    let n = 0;
+    try { n = (await history.list()).length; } catch (e) { /* nincs mit törölni */ }
+    if (n) {
+      const what = await choose({
+        title: t('dlg.histOff.title'),
+        text: t('dlg.histOff.text', { n }),
+        buttons: [
+          { value: 'delete', label: t('dlg.histOff.delete'), kind: 'danger' },
+          { value: 'keep', label: t('dlg.histOff.keep'), kind: 'ghost' }
+        ]
+      });
+      if (what === null) return false;
+      if (what === 'delete') await clearHistory();
+    }
+  }
+  return true;
+}
+
+async function clearHistory() {
+  try { await history.clear(); } catch (e) { console.warn(e); }
+  // Android: a megosztáshoz ideiglenesen kiírt fájlokat is töröljük
+  if (window.AndroidBridge && window.AndroidBridge.clearShared) window.AndroidBridge.clearShared();
 }
 
 function setFormat(value) {
@@ -1279,6 +2201,24 @@ function setupHome() {
     if (settings.shake) await enableShake();   // engedélykérés közvetlen érintéssel
     startScan();
   });
+  $('#draft-resume').addEventListener('click', async () => {
+    if (settings.shake) await enableShake();
+    resumeDraft();
+  });
+  $('#draft-discard').addEventListener('click', async () => {
+    const head = await draft.peek();
+    if (!head) { renderHome(); return; }
+    const n = head.order.length;
+    const ok = await ask({
+      title: t('dlg.discard.title'),
+      text: n > 1 ? t('dlg.discard.textN', { n }) : t('dlg.discard.text1'),
+      ok: t('discard'),
+      danger: true
+    });
+    if (!ok) return;
+    await draft.clear();
+    renderHome();
+  });
 }
 
 function setupSettings() {
@@ -1288,17 +2228,18 @@ function setupSettings() {
   document.querySelectorAll('input[name=format]').forEach((r) => {
     r.addEventListener('change', () => { if (r.checked) setFormat(r.value); });
   });
-  $('#set-shake').addEventListener('change', async (e) => {
-    settings.shake = e.target.checked;
-    saveSettings();
-    if (settings.shake) await enableShake();   // az engedélykérés közvetlen érintéshez kötött
-    renderSettings();
-  });
-  $('#set-autocrop').addEventListener('change', (e) => { settings.autoCrop = e.target.checked; saveSettings(); renderSettings(); });
-  $('#set-live').addEventListener('change', (e) => { settings.liveFrame = e.target.checked; saveSettings(); renderSettings(); });
-  $('#set-autoshoot').addEventListener('change', (e) => { settings.autoShoot = e.target.checked; saveSettings(); });
-  $('#set-streak').addEventListener('change', (e) => { settings.streak = e.target.checked; saveSettings(); });
-  $('#set-history').addEventListener('change', (e) => { settings.history = e.target.checked; saveSettings(); });
+  for (const [id, key] of Object.entries(SWITCHES)) {
+    $('#' + id).addEventListener('change', async (e) => {
+      const on = e.target.checked;
+      // a mozgásérzékelő engedélye közvetlen érintéshez kötött, ezért ez az első
+      if (key === 'shake' && on) await enableShake();
+      if (!on && !(await beforeSwitchOff(key))) { renderSettings(); return; }
+      settings[key] = on;
+      saveSettings();
+      if (key === 'streak') registerOpen();     // a mai nap a visszakapcsoláskor is számít
+      renderSettings();
+    });
+  }
   $('#btn-clear-history').addEventListener('click', async () => {
     const ok = await ask({
       title: t('dlg.clear.title'),
@@ -1307,10 +2248,10 @@ function setupSettings() {
       danger: true
     });
     if (!ok) return;
-    try { await history.clear(); } catch (e) { /* nem baj */ }
+    await clearHistory();
     toast(t('dlg.clear.done'));
   });
-  $('#settings-back').addEventListener('click', () => { renderHome(); show('home'); });
+  $('#settings-back').addEventListener('click', () => { renderHome(); show('home'); switchToUpdate(); });
 }
 
 /* ------------------------------------------------------------------ */
@@ -1333,17 +2274,29 @@ async function loadFile(file) {
 /* ------------------------------------------------------------------ */
 /* Indítás                                                            */
 /* ------------------------------------------------------------------ */
+let updateReady = false;
+function switchToUpdate() {
+  if (!updateReady || current !== 'home' || !$('#dialog').hidden) return;
+  updateReady = false;
+  location.reload();
+}
+
 function init() {
   hydrateIcons();
   registerOpen();
   setupHome();
   setupSettings();
   setupCropHandles();
+  setupPageGrid();
+  setupName();
+  resetSession();
   renderHome();
 
   // Kamera
   $('#btn-scan-back').addEventListener('click', leaveScan);
   $('#btn-shutter').addEventListener('click', shoot);
+  $('#btn-scan-done').addEventListener('click', finishFromScan);
+  $('#last-thumb').addEventListener('click', finishFromScan);
   $('#btn-cam-retry').addEventListener('click', startCamera);
   $('#file-input').addEventListener('change', (e) => {
     const f = e.target.files && e.target.files[0];
@@ -1357,9 +2310,19 @@ function init() {
   $('#btn-finish').addEventListener('click', finish);
   $('#btn-crop').addEventListener('click', () => openCrop());
   $('#btn-discard').addEventListener('click', discardAll);
+  document.querySelectorAll('#looks button').forEach((b) => b.addEventListener('click', () => pickLook(b.dataset.look)));
+
+  // Egy oldal szerkesztése
+  $('#page-back').addEventListener('click', closePage);
+  $('#page-delete').addEventListener('click', deletePage);
+  $('#page-left').addEventListener('click', () => turnPage(-90));
+  $('#page-right').addEventListener('click', () => turnPage(90));
+  $('#page-earlier').addEventListener('click', () => movePage(-1));
+  $('#page-later').addEventListener('click', () => movePage(1));
+  $('#page-retake').addEventListener('click', retakePage);
 
   // Vágás
-  $('#crop-cancel').addEventListener('click', showReview);
+  $('#crop-cancel').addEventListener('click', cancelCrop);
   $('#crop-done').addEventListener('click', applyCrop);
   $('#crop-auto').addEventListener('click', async () => {
     const btn = $('#crop-auto');
@@ -1393,29 +2356,63 @@ function init() {
   // Korábbi dokumentum
   $('#doc-back').addEventListener('click', leaveDoc);
   $('#doc-delete').addEventListener('click', deleteDoc);
-  $('#doc-save').addEventListener('click', () => {
-    if (!docFiles) return;
+  $('#doc-save').addEventListener('click', async () => {
+    if (!docFiles || busy) return;
+    if (ANDROID) { await whileBusy(() => androidSave(docFiles)); return; }
     download(docFiles);
     toast(t('saved.short'), 4000);
   });
-  $('#doc-share').addEventListener('click', () => { if (docFiles) shareFiles(docFiles); });
+  $('#doc-share').addEventListener('click', () => {
+    if (!docFiles || busy) return;
+    if (ANDROID) whileBusy(() => androidShare(docFiles)); else shareFiles(docFiles);
+  });
 
   window.addEventListener('resize', () => { if (current === 'crop') { layoutCropStage(); renderCrop(); } });
 
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState !== 'visible') return;
+    syncMotion();
+    if (document.visibilityState !== 'visible') {
+      pauseCamera();
+      return;
+    }
     registerOpen();
     if (current === 'home') renderHome();
-    if (current === 'scan') startCamera();
+    // elutasított kamerát nem kérünk újra magunktól (arra az Újra próbál gomb való)
+    if (current === 'scan' && (camWorked || camPending)) startCamera();
   });
 
-  if ('serviceWorker' in navigator && location.protocol !== 'file:') {
-    navigator.serviceWorker.register('sw.js').catch(() => {});
+  if ('serviceWorker' in navigator && location.protocol !== 'file:' && !ANDROID) {
+    // Ha közben új verzió töltődött le, a főoldalon azonnal átváltunk rá (régi és új fájl így nem keveredik).
+    if (navigator.serviceWorker.controller) {
+      navigator.serviceWorker.addEventListener('controllerchange', () => { updateReady = true; switchToUpdate(); });
+    }
+    navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});
   }
+  // A főképernyőre tett appnál kérjük, hogy helyhiánynál se törlődjenek az adatai (sorozat, előzmények).
+  const installed = navigator.standalone === true || window.matchMedia('(display-mode: standalone)').matches;
+  if (installed && navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 }
 
-// Tesztekhez
-window.Szk = { warpQuad, makePdf, FULL, makePage };
+// Az Android szól, ha a megosztó menüben tényleg választottál appot (megszakításkor nem zárjuk le a dokumentumot).
+function onShared() {
+  const f = androidShared;
+  androidShared = null;
+  if (f) f();
+}
 
-init();
+// Android vissza gomb: a látható nézet saját „vissza” gombját nyomja meg; a főoldalon kilép (false)
+function androidBack() {
+  if (!$('#dialog').hidden) { $('#dlg-cancel').click(); return true; }
+  const map = { scan: '#btn-scan-back', review: '#btn-discard', crop: '#crop-cancel', finish: '#finish-back', page: '#page-back', doc: '#doc-back', settings: '#settings-back' };
+  const sel = map[current];
+  if (!sel) return false;
+  $(sel).click();
+  return true;
+}
+
+// Tesztekhez és az Android héjhoz
+window.Szk = { warpQuad, makePdf, FULL, makePage, stripImage, cleanName, pageRatio, androidBack, onShared };
+
+// Idegen oldalba ágyazva nem indul el (így nem lehet rávenni, hogy észrevétlenül kattints benne).
+if (window.top === window.self) init(); else document.body.textContent = 'Szkenner';
 })();
